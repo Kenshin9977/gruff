@@ -180,7 +180,8 @@ fn run_inner(args: Args) -> Result<ExitCode, String> {
     let profile = Profile::new(dialect, catalogue, fields)
         .with_events(events)
         .with_names(names)
-        .with_modes(cfg.modes.clone());
+        .with_modes(cfg.modes.clone())
+        .with_registries(cfg.registries.clone());
     let mut ws = Workspace::new(profile)
         .with_decompiled(common::decompiled(args.decompiled))
         .with_jobs(common::jobs(args.jobs));

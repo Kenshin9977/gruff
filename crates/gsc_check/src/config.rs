@@ -48,6 +48,9 @@ pub struct Config {
     /// `[[hash-source]]`: where `gruff hash-package fetch` may look for name lists. Nothing
     /// reads these except that command, and only when it is run.
     pub hash_sources: Vec<HashSource>,
+    /// `[[registry]]`: callback registries whose literal-keyed calls are linked to the functions
+    /// registered under the same keys (`docs/configuration.md#callback-registries`).
+    pub registries: Vec<gsc_sema::Registry>,
 }
 
 /// One place `gruff hash-package fetch` can get names from. A git repository and the files to
@@ -208,6 +211,17 @@ fn apply(c: &mut Config, t: &toml::Table) -> Result<(), String> {
             });
         }
     }
+    if let Some(v) = t.get("registry") {
+        let list = v
+            .as_array()
+            .ok_or("`registry` must be a list of tables (`[[registry]]`)")?;
+        for item in list {
+            c.registries.push(registry(
+                item.as_table()
+                    .ok_or("every `[[registry]]` must be a table")?,
+            )?);
+        }
+    }
     // `mode` (top level) is the language server's compiler mode (retail or community).
     if let Some(m) = t.get("game-mode").or_else(|| t.get("game_mode")) {
         let m = m
@@ -244,6 +258,52 @@ fn apply(c: &mut Config, t: &toml::Table) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// One `[[registry]]` table.
+fn registry(t: &toml::Table) -> Result<gsc_sema::Registry, String> {
+    let at = |k: &str| t.get(k).or_else(|| t.get(&k.replace('_', "-")));
+    let names = |k: &str| -> Result<Vec<String>, String> {
+        let bad = || format!("`registry.{k}` must be a function name or a list of them");
+        match at(k) {
+            None => Err(format!("every `[[registry]]` needs `{k}`")),
+            Some(toml::Value::String(s)) => Ok(vec![s.clone()]),
+            Some(toml::Value::Array(a)) => a
+                .iter()
+                .map(|x| x.as_str().map(str::to_owned).ok_or_else(bad))
+                .collect(),
+            Some(_) => Err(bad()),
+        }
+    };
+    let index = |k: &str, v: &toml::Value| -> Result<usize, String> {
+        v.as_integer()
+            .and_then(|i| usize::try_from(i).ok())
+            .ok_or_else(|| format!("`registry.{k}` must hold argument positions (0, 1...)"))
+    };
+    let key_args = match at("key_args") {
+        None => return Err("every `[[registry]]` needs `key_args`".to_owned()),
+        Some(toml::Value::Array(a)) => a
+            .iter()
+            .map(|v| index("key_args", v))
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(v) => vec![index("key_args", v)?],
+    };
+    let fn_arg = match at("fn_arg") {
+        None => return Err("every `[[registry]]` needs `fn_arg`".to_owned()),
+        Some(v) => index("fn_arg", v)?,
+    };
+    for k in t.keys() {
+        if !matches!(
+            k.replace('-', "_").as_str(),
+            "register" | "call" | "key_args" | "fn_arg"
+        ) {
+            return Err(format!(
+                "unknown key `registry.{k}` (register, call, key_args, fn_arg)"
+            ));
+        }
+    }
+    gsc_sema::Registry::new(&names("register")?, &names("call")?, key_args, fn_arg)
+        .map_err(|e| format!("`[[registry]]`: {e}"))
 }
 
 #[cfg(test)]
@@ -290,6 +350,45 @@ preview = true
         assert!(from_str("[game-modes]\nx = 1").is_err());
         let c = from_str("[check]\ngame_mode = 'sp'\n").unwrap();
         assert_eq!(c.modes.all, Some(Some(gsc_sema::Mode::Sp)));
+    }
+
+    #[test]
+    fn reads_registries() {
+        let c = from_str(
+            r#"
+[[registry]]
+register = "util::register_cb"
+call = ["util::invoke_cb", "invoke_cb_thread"]
+key_args = [0, 1]
+fn_arg = 2
+[[registry]]
+register = "on"
+call = "fire"
+key-args = 0
+fn-arg = 1
+"#,
+        )
+        .unwrap();
+        assert_eq!(c.registries.len(), 2);
+        let r = &c.registries[0];
+        assert_eq!(r.register[0].ns.as_deref(), Some("util"));
+        assert_eq!(r.register[0].name, "register_cb");
+        assert_eq!(r.call.len(), 2);
+        assert_eq!(r.call[1].ns, None);
+        assert_eq!((r.key_args.clone(), r.fn_arg), (vec![0, 1], 2));
+        assert_eq!(c.registries[1].key_args, vec![0]);
+        let bad = [
+            "[[registry]]\ncall = 'f'\nkey_args = [0]\nfn_arg = 1",
+            "[[registry]]\nregister = 'r'\ncall = 'f'\nkey_args = [0, 1]\nfn_arg = 1",
+            "[[registry]]\nregister = 'r'\ncall = 'f'\nkey_args = []\nfn_arg = 1",
+            "[[registry]]\nregister = 'r'\ncall = 'f'\nkey_args = [-1]\nfn_arg = 1",
+            "[[registry]]\nregister = 'r x'\ncall = 'f'\nkey_args = [0]\nfn_arg = 1",
+            "[[registry]]\nregister = 'r'\ncall = 'f'\nkey_args = [0]\nfn_arg = 1\nkeys = 2",
+            "registry = 1",
+        ];
+        for b in bad {
+            assert!(from_str(b).is_err(), "{b}");
+        }
     }
 
     #[test]

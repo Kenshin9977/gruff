@@ -64,7 +64,8 @@ pub fn calls(ix: &Index) -> String {
     let mut out = String::from("caller\tcallee\tresolution\tkind\treceiver\tat\tvia_macro\n");
     for f in &ix.files {
         let facts = &ix.ws.file(f.id).facts;
-        for (c, r) in facts.refs.iter().zip(&f.resolution.refs) {
+        let mut edges = f.registry.iter().peekable();
+        for (i, (c, r)) in facts.refs.iter().zip(&f.resolution.refs).enumerate() {
             let at = f.at(c.focus);
             let caller = facts.caller_name(c.caller);
             row!(
@@ -77,6 +78,19 @@ pub fn calls(ix: &Index) -> String {
                 at,
                 "-"
             );
+            // The functions the call reaches through a callback registry, right after it.
+            while let Some(e) = edges.next_if(|e| e.ref_index as usize == i) {
+                row!(
+                    out,
+                    caller,
+                    ix.ws.def(e.def).qualified(),
+                    gsc_sema::How::Registry.label(),
+                    c.kind,
+                    c.receiver,
+                    at,
+                    "-"
+                );
+            }
         }
         for c in &f.macro_calls {
             let at = format!("{}:{}", f.rel, c.line);
@@ -279,6 +293,9 @@ pub fn readme(ix: &Index, rendered: &BTreeMap<&str, String>, game: &str) -> Stri
         for r in &f.resolution.refs {
             *by_how.entry(r.how.label()).or_default() += 1;
         }
+        if !f.registry.is_empty() {
+            *by_how.entry(gsc_sema::How::Registry.label()).or_default() += f.registry.len();
+        }
     }
     let mut o = String::new();
     let _ = writeln!(o, "# GSC index\n");
@@ -298,7 +315,7 @@ pub fn readme(ix: &Index, rendered: &BTreeMap<&str, String>, game: &str) -> Stri
     let _ = writeln!(o, "|---|---|---|");
     let rows = [
         ("SYMBOLS.tsv", "a declaration: `kind namespace name at params flags doc`. kind is function, method (`class::method`), class (params = bases), const or define (doc = `= body`). flags: autoexec, private, codecall, event_handler[x], dev (inside `/# #/`). doc: the `Summary:` of a `/@ @/` block or the `///` lines above."),
-        ("CALLS.tsv", "a call site or function reference: `caller callee resolution kind receiver at via_macro`. caller and callee are `ns::fn` (`<file>` outside functions); a builtin callee is its bare name. resolution: local (same file), namespace (same namespace, another file), using (a `#using`'d file), include (an `#include`'d file), qualified (`ns::f` found), method (a class method), builtin (engine catalogue), builtin_othervm (only in the other VM's catalogue), macro (a `#define`, callee spelled as defined), dynamic (`[[expr]]` or `->m`), unresolved (name as written). kind: call, method (has a receiver), thread, childthread, pointer (`&f`, `::f`). receiver: self, level, player (any expression mentioning a player), game, anim, other, `-`. via_macro: the macro whose expansion holds the call (`at` is then the macro use), else `-`."),
+        ("CALLS.tsv", "a call site or function reference: `caller callee resolution kind receiver at via_macro`. caller and callee are `ns::fn` (`<file>` outside functions); a builtin callee is its bare name. resolution: local (same file), namespace (same namespace, another file), using (a `#using`'d file), include (an `#include`'d file), qualified (`ns::f` found), method (a class method), builtin (engine catalogue), builtin_othervm (only in the other VM's catalogue), macro (a `#define`, callee spelled as defined), dynamic (`[[expr]]` or `->m`), unresolved (name as written), registry (an extra row after a call through a `[[registry]]` of gruff.toml: a function registered under the call's literal keys). kind: call, method (has a receiver), thread, childthread, pointer (`&f`, `::f`). receiver: self, level, player (any expression mentioning a player), game, anim, other, `-`. via_macro: the macro whose expansion holds the call (`at` is then the macro use), else `-`."),
         ("EVENTS.tsv", "an event site: `event op receiver receiver_text args function at expr via_macro`. event is the literal, a pattern (`trigger_*` from `\"trigger_\" + n`) or `<dynamic>`; expr holds the source text when it is not a literal. op: notify, waittill, waittillmatch, endon, or the wrapper name (waittill_any, waittill_any_timeout, waittill_either, delay_notify, wait_endon...). receiver `self` with receiver_text `-` is the implicit self. args: payload of a notify, variables bound by a waittill, other arguments of a wrapper. via_macro as in CALLS.tsv."),
         ("EVENTS_SUMMARY.tsv", "one event: `event emit wait endon files receivers flags`, counts of sites. flags: no_script_emitter (waited or endon'd, never notified by a script: an engine event, or a typo), no_script_listener (notified, never waited), pattern."),
         ("FIELDS.tsv", "a field access: `object field op function at via_macro`. object: level, self, anim, game, other. op: read, write, write_index (`level.a[ i ] = x`). `.size` is left out. via_macro as in CALLS.tsv."),

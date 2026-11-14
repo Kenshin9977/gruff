@@ -265,3 +265,54 @@ fn stdio_session() {
     assert!(status.success());
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// `[[registry]]` in the workspace's gruff.toml: callers, callees and definition follow a call by
+/// literal keys to the function registered under them.
+#[test]
+fn registry_calls() {
+    let tmp = std::env::temp_dir().join(format!("gsc_mcp_registry_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let ws = tmp.join("ws");
+    copy_dir(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../gsc_index/tests/data/registry"),
+        &ws,
+    );
+    std::fs::write(
+        ws.join("gruff.toml"),
+        "[[registry]]\nregister = \"callbacks::register\"\ncall = \"callbacks::invoke\"\nkey_args = [0, 1]\nfn_arg = 2\n",
+    )
+    .unwrap();
+    let mut m = Mcp::start(&ws);
+
+    let (t, err) = m.tool("gsc_workspace", json!({}));
+    assert!(!err, "{t}");
+    assert!(
+        t.contains("registries: 3 registrations, 2 of 3 calls with literal keys linked"),
+        "{t}"
+    );
+    let (t, _) = m.tool("gsc_callers", json!({ "name": "doors::on_open" }));
+    assert!(
+        t.contains("player::use_door  scripts/player.gsc:7  (registry)"),
+        "{t}"
+    );
+    let (t, _) = m.tool("gsc_callees", json!({ "name": "player::use_door" }));
+    assert!(
+        t.contains("registry doors::on_open  line 7 -> scripts/doors.gsc:13"),
+        "{t}"
+    );
+    assert!(t.contains("callbacks::invoke x4  line 7"), "{t}");
+    let (t, err) = m.tool(
+        "gsc_definition",
+        json!({ "file": "scripts/player.gsc", "line": 8, "name": "invoke" }),
+    );
+    assert!(!err, "{t}");
+    assert!(t.contains("callbacks::invoke( group, key, arg )"), "{t}");
+    assert!(
+        t.contains("registry -> function doors::on_close( door )  scripts/doors.gsc:17"),
+        "{t}"
+    );
+
+    drop(m.stdin);
+    assert!(m.child.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(&tmp);
+}

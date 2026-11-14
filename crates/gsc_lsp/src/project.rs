@@ -445,7 +445,8 @@ impl Project {
         )
         .with_events(self.events.clone())
         .with_names(self.names.clone())
-        .with_modes(self.check.modes.clone());
+        .with_modes(self.check.modes.clone())
+        .with_registries(self.check.registries.clone());
         let mut ws = Workspace::new(profile);
         for p in &self.primary {
             ws.add_root(Root::new(p.clone()));

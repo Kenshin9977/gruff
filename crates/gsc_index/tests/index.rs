@@ -298,3 +298,47 @@ hash_equality = { value = "n/a", confidence = "documented", source = ["s"] }
     assert_eq!(c.resolution, Resolution::Namespace);
     assert_eq!(c.bare_call, BareCall::BuiltinFirst);
 }
+
+/// `[[registry]]`: a call by literal keys gets a `registry` row per function registered under
+/// the same keys, right after its own row; dynamic keys and unknown keys get none.
+#[test]
+fn registry_calls_reach_the_registered_functions() {
+    let reg = gsc_sema::Registry::new(
+        &["callbacks::register".to_owned()],
+        &["callbacks::invoke".to_owned()],
+        vec![0, 1],
+        2,
+    )
+    .unwrap();
+    let render = |registries: Vec<gsc_sema::Registry>| {
+        let p = profile(&t7(), None).with_registries(registries);
+        let mut ws = workspace(&[data("registry")], p, Decompiled::Off, 2);
+        build(&mut ws);
+        write::calls(&index(&ws)).replace('\r', "")
+    };
+    let calls = render(vec![reg]);
+    let rows: Vec<&str> = calls
+        .lines()
+        .filter(|l| l.starts_with("player::use_door\t"))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "player::use_door\tcallbacks::invoke\tqualified\tmethod\tlevel\tscripts/player.gsc:7\t-",
+            "player::use_door\tdoors::on_open\tregistry\tmethod\tlevel\tscripts/player.gsc:7\t-",
+            "player::use_door\tcallbacks::invoke\tqualified\tcall\t-\tscripts/player.gsc:8\t-",
+            "player::use_door\tdoors::on_close\tregistry\tcall\t-\tscripts/player.gsc:8\t-",
+            "player::use_door\tcallbacks::invoke\tqualified\tcall\t-\tscripts/player.gsc:9\t-",
+            "player::use_door\tcallbacks::invoke\tqualified\tcall\t-\tscripts/player.gsc:10\t-",
+        ]
+    );
+    assert_eq!(calls.matches("\tregistry\t").count(), 2);
+    // Without a declaration, the index is what it always was.
+    let plain = render(Vec::new());
+    assert!(!plain.contains("\tregistry\t"));
+    let without: Vec<&str> = calls
+        .lines()
+        .filter(|l| !l.contains("\tregistry\t"))
+        .collect();
+    assert_eq!(without, plain.lines().collect::<Vec<_>>());
+}

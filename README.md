@@ -163,7 +163,18 @@ brace_style = "next_line"  # or "same_line"
 indent = "tabs"            # or "spaces"
 indent_width = 4           # with indent = "spaces"
 paren_spacing = "padded"   # or "compact", "preserve"; the default depends on the engine family
+
+[[registry]]               # calls by literal keys reach the functions registered under them
+register = "callbacks::register"
+call = "callbacks::invoke"
+key_args = [0, 1]
+fn_arg = 2
 ```
+
+`[[registry]]` declares a callback registry (`register( #"group", #"key", &f )` here,
+`invoke( #"group", #"key" )` there): the index (`registry` rows in `CALLS.tsv`), the call
+hierarchy, go to definition and the MCP callers and callees then follow such a call to `f`. See
+[Callback registries](docs/configuration.md#callback-registries).
 
 Every `[format]` key is in [docs/formatter.md](docs/formatter.md); `// gsc-fmt: off` and
 `// gsc-fmt: on` (or `gruff-fmt:`) leave the statements between them as written.

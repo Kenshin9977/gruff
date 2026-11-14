@@ -100,7 +100,7 @@ library file, a hover on a library function) parses the file again without keepi
 | `textDocument/documentSymbol`, `workspace/symbol` | Outline (methods under their class); fuzzy search over every definition. |
 | `textDocument/completion` | Triggers `.`, `:` and `>` (a lone `:` or `>` returns nothing; `::` and `->` complete). |
 | `textDocument/signatureHelp` | Script functions: parameters as written. Builtins: parameter types from the catalogue's `param_types`, optional ones in brackets, else `argN` placeholders; the arity and VM in the documentation. |
-| `textDocument/prepareCallHierarchy`, `callHierarchy/incomingCalls`, `outgoingCalls` | Calls and function pointers; builtin callees are left out. |
+| `textDocument/prepareCallHierarchy`, `callHierarchy/incomingCalls`, `outgoingCalls` | Calls and function pointers; builtin callees are left out. A call through a `[[registry]]` of gruff.toml also reaches the functions registered under its literal keys, and definition on it goes to them too ([Callback registries](configuration.md#callback-registries)). |
 | `textDocument/formatting` | `gsc_fmt::format` with the game's style and `[format]` of gruff.toml (full style unless `style = "minimal"`); one minimal edit. Refused, with the reason, on syntax errors or unsafe output. |
 | `textDocument/rangeFormatting` | `gsc_fmt::format_range`: the statements (or declarations) that touch the range, formatted as in the whole document; one edit, verified like a full format. Same refusals. |
 | `textDocument/codeAction` | `quickfix` per gsc_check fix (unsafe ones titled so, never preferred); `source.fixAll.gsc` applies every safe fix. Only offered on diagnostics computed on the current text. |

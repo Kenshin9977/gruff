@@ -167,6 +167,8 @@ pub struct IncomingCall {
     pub from: Option<DefId>,
     pub file: FileId,
     pub ranges: Vec<TextRange>,
+    /// The calls reach the function through a callback registry (`[[registry]]`).
+    pub registry: bool,
 }
 
 /// What a function calls.
@@ -183,6 +185,8 @@ pub enum Callee {
 pub struct OutgoingCall {
     pub to: Callee,
     pub ranges: Vec<TextRange>,
+    /// The calls reach `to` through a callback registry (`[[registry]]`).
+    pub registry: bool,
 }
 
 /// What the cursor is on.
@@ -464,8 +468,20 @@ impl Workspace {
         }
     }
 
-    /// Where the name at `offset` is defined. Builtins and fields have no location.
+    /// Where the name at `offset` is defined. Builtins and fields have no location. A call
+    /// through a callback registry also goes to the functions registered under its keys.
     pub fn definition(&self, file: FileId, offset: TextSize) -> Vec<NavTarget> {
+        let mut out = self.direct_definition(file, offset);
+        for d in self.registry_targets_at(file, offset) {
+            let t = self.nav(d);
+            if !out.contains(&t) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    fn direct_definition(&self, file: FileId, offset: TextSize) -> Vec<NavTarget> {
         match self.symbol_at(file, offset) {
             Some(Symbol::Event(name)) => self.event_definition(file, offset, &name),
             Some(Symbol::Def(d)) => vec![self.nav(d)],
@@ -1234,25 +1250,39 @@ impl Workspace {
         self.nav(d)
     }
 
-    /// Who calls (or takes a pointer to) `d`, grouped by calling function.
+    /// Who calls (or takes a pointer to) `d`, grouped by calling function; calls through a
+    /// callback registry come in groups of their own.
     pub fn incoming_calls(&self, d: DefId) -> Vec<IncomingCall> {
         let files: Vec<FileId> = self.files().collect();
+        let graph = self.has_registries().then(|| self.registry_graph());
         let groups: Vec<Vec<IncomingCall>> = par_map(&files, self.jobs(), |&f| {
             let res = self.resolution(f);
             let facts = &self.file(f).facts;
             let mut by: Vec<IncomingCall> = Vec::new();
-            for (r, x) in res.refs.iter().zip(&facts.refs) {
-                if r.def != Some(d) {
-                    continue;
-                }
+            let mut add = |i: usize, registry: bool| {
+                let x = &facts.refs[i];
                 let from = x.caller.map(|index| DefId { file: f, index });
-                match by.iter_mut().find(|c| c.from == from) {
+                match by
+                    .iter_mut()
+                    .find(|c| c.from == from && c.registry == registry)
+                {
                     Some(c) => c.ranges.push(x.range),
                     None => by.push(IncomingCall {
                         from,
                         file: f,
                         ranges: vec![x.range],
+                        registry,
                     }),
+                }
+            };
+            for (i, r) in res.refs.iter().enumerate() {
+                if r.def == Some(d) {
+                    add(i, false);
+                }
+            }
+            for e in graph.iter().flat_map(|g| g.edges(f)) {
+                if e.def == d {
+                    add(e.ref_index as usize, true);
                 }
             }
             by
@@ -1260,26 +1290,39 @@ impl Workspace {
         groups.into_iter().flatten().collect()
     }
 
-    /// What `d` calls, grouped by callee, in order of first call.
+    /// What `d` calls, grouped by callee, in order of first call; the functions its calls reach
+    /// through a callback registry come in groups of their own.
     pub fn outgoing_calls(&self, d: DefId) -> Vec<OutgoingCall> {
         let res = self.resolution(d.file);
         let facts = &self.file(d.file).facts;
         let mut out: Vec<OutgoingCall> = Vec::new();
-        for (r, x) in res.refs.iter().zip(&facts.refs) {
-            if x.caller != Some(d.index) {
-                continue;
+        let mut add = |to: Callee, range: TextRange, registry: bool| match out
+            .iter_mut()
+            .find(|c| c.to == to && c.registry == registry)
+        {
+            Some(c) => c.ranges.push(range),
+            None => out.push(OutgoingCall {
+                to,
+                ranges: vec![range],
+                registry,
+            }),
+        };
+        let edges = self.registry_edges(d.file);
+        let mut edges = edges.iter().peekable();
+        for (i, (r, x)) in res.refs.iter().zip(&facts.refs).enumerate() {
+            let mine = x.caller == Some(d.index);
+            if mine {
+                let to = match (r.def, r.how) {
+                    (Some(t), _) => Callee::Def(t),
+                    (None, How::Builtin | How::BuiltinOtherVm) => Callee::Builtin(r.callee.clone()),
+                    _ => Callee::Other(r.callee.clone()),
+                };
+                add(to, x.range, false);
             }
-            let to = match (r.def, r.how) {
-                (Some(t), _) => Callee::Def(t),
-                (None, How::Builtin | How::BuiltinOtherVm) => Callee::Builtin(r.callee.clone()),
-                _ => Callee::Other(r.callee.clone()),
-            };
-            match out.iter_mut().find(|c| c.to == to) {
-                Some(c) => c.ranges.push(x.range),
-                None => out.push(OutgoingCall {
-                    to,
-                    ranges: vec![x.range],
-                }),
+            while let Some(e) = edges.next_if(|e| e.ref_index as usize <= i) {
+                if mine && e.ref_index as usize == i {
+                    add(Callee::Def(e.def), x.range, true);
+                }
             }
         }
         out

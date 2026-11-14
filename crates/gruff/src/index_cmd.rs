@@ -7,6 +7,8 @@ use std::time::Instant;
 use gsc_sema::{Catalogue, Profile};
 use gsc_syntax::Dialect;
 
+use gsc_check::config;
+
 use crate::{common, parse_cmd};
 
 /// Arguments of `gruff index`.
@@ -44,6 +46,13 @@ pub struct Args {
     /// use (`docs/hash-recovery.md`). Empty for a game that does not hash identifiers.
     #[arg(long)]
     unknowns: bool,
+    /// Configuration file for `[[registry]]` (default: the nearest gruff.toml). Nothing else of
+    /// it is read: the index takes its game and data from the command line.
+    #[arg(long, conflicts_with = "isolated")]
+    config: Option<PathBuf>,
+    /// Ignore every configuration file.
+    #[arg(long)]
+    isolated: bool,
     /// Whether the inputs are decompiler output.
     #[arg(long, value_enum, default_value = "auto")]
     decompiled: parse_cmd::Decompiled,
@@ -79,7 +88,17 @@ fn run_inner(args: &Args) -> Result<(), String> {
     let builtins = builtins_for(args, &dialect)?;
     let builtins_len = builtins.as_ref().map_or(0, Catalogue::len);
     let names = common::load_hash_names(&dialect.id, &args.hash_packages, args.quiet)?;
-    let profile = Profile::new(dialect, builtins, None).with_names(names);
+    let registries = if args.isolated {
+        Vec::new()
+    } else {
+        match args.config.clone().or_else(|| config::find(&args.paths[0])) {
+            Some(p) => config::load(&p)?.registries,
+            None => Vec::new(),
+        }
+    };
+    let profile = Profile::new(dialect, builtins, None)
+        .with_names(names)
+        .with_registries(registries);
     let resolution = profile.config.resolution;
     let game = profile.dialect.id.clone();
     let mut ws = gsc_index::workspace(
@@ -115,6 +134,14 @@ fn run_inner(args: &Args) -> Result<(), String> {
             println!(
                 "{} syntax errors in {} files (facts are still extracted from the recovered tree)",
                 stats.syntax_errors, stats.files_with_errors
+            );
+        }
+        if ws.has_registries() {
+            let g = ws.registry_graph();
+            let edges = g.all().count();
+            println!(
+                "registries: {} registrations, {} calls with literal keys, {} linked ({edges} edges)",
+                g.registrations, g.calls, g.linked
             );
         }
         for w in &sizes {

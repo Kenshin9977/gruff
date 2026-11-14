@@ -39,6 +39,8 @@ pub struct FileIndex {
     /// Calls inside macro expansions, at the use (the tree's are the workspace's facts).
     pub macro_calls: Vec<MacroCall>,
     pub resolution: Arc<FileResolution>,
+    /// Calls through callback registries (`[[registry]]`), by reference index.
+    pub registry: Vec<gsc_sema::RegistryEdge>,
 }
 
 impl FileIndex {
@@ -131,6 +133,10 @@ pub fn build(ws: &mut Workspace) -> Stats {
 /// to, on its threads.
 pub fn index(ws: &Workspace) -> Index<'_> {
     let ids: Vec<FileId> = ws.files().collect();
+    if ws.has_registries() {
+        // Built once, before the files ask for their edges on several threads.
+        ws.registry_graph();
+    }
     let headers = macros::headers(ws);
     let several = ws.roots().len() > 1;
     let files = par_map(&ids, ws.jobs(), |&id| {
@@ -155,6 +161,7 @@ pub fn index(ws: &Workspace) -> Index<'_> {
             fields,
             macro_calls: ex.calls,
             resolution: ws.resolution(id),
+            registry: ws.registry_edges(id),
         }
     });
     let mut pos = vec![None; ids.last().map_or(0, |l| l.index() + 1)];

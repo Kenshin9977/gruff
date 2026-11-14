@@ -6,6 +6,24 @@ All notable changes to Gruff are recorded here. The format follows
 release may add stable rules or change defaults. gruff-data is versioned on its own; each release
 records the data snapshot it bundles.
 
+## [Unreleased]
+
+### Added
+
+- **Callback registries.** `[[registry]]` in `gruff.toml` declares a registry: the functions that
+  register a function under literal keys (`register( #"group", #"key", &f )`), the ones that call
+  through it (`invoke( #"group", #"key", ... )`), and the positions of the keys and of the
+  function. A call whose keys are all literals then also reaches every function registered under
+  the same keys: `gruff index` writes an extra `CALLS.tsv` row with the new resolution `registry`
+  after the call's own (columns unchanged, the index unchanged without a declaration; `gruff
+  index` gains `--config` and `--isolated` for it), the language server's call hierarchy and go
+  to definition follow it, and the MCP server's `gsc_callers`, `gsc_callees` and
+  `gsc_definition` show it, marked `registry`. Dynamic keys are never guessed. Functions are
+  matched by the name written at the call, by hash in the games that hash identifiers, and a
+  `#"name"` key meets its `#"hash_..."` spelling. On the Black Ops 7 corpus (4,463 decompiled
+  files), the main registry links 3,894 of 4,629 literal-keyed calls to 5,147 registered
+  functions. See `docs/configuration.md#callback-registries`.
+
 ## [0.4.0] - 2026-11-21
 
 The release that makes Gruff usable on the games which hash their identifiers, and quiet

@@ -16,6 +16,7 @@ pub mod modes;
 pub mod nav;
 pub mod par;
 pub mod profile;
+pub mod registry;
 pub mod resolve;
 pub mod types;
 pub mod vfs;
@@ -33,6 +34,7 @@ pub use ide::{
 pub use modes::{Mode, ModeOverrides, Modes};
 pub use par::{default_jobs, par_map};
 pub use profile::{BareCall, Config, Decompiled, EventArgs, Profile, Resolution};
+pub use registry::{Registry, RegistryEdge, RegistryFn, RegistryGraph};
 pub use resolve::{FileResolution, How, Resolved};
 pub use vfs::{Root, RootId, Vm};
 pub use workspace::{DefId, FileData, FileId, LoadReport, Workspace};

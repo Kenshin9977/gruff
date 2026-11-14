@@ -149,6 +149,8 @@ pub struct Workspace {
     pub(crate) event_cache: crate::events::Caches,
     /// The workspace's clear names by hash ([`Workspace::workspace_names`], dropped on every change).
     pub(crate) names_cache: OnceLock<Arc<gsc_hash::Dictionary>>,
+    /// Calls through callback registries ([`Workspace::registry_graph`], dropped on every change).
+    pub(crate) registry_cache: OnceLock<Arc<crate::registry::RegistryGraph>>,
     jobs: usize,
 }
 
@@ -165,6 +167,7 @@ impl Workspace {
             cache: Vec::new(),
             event_cache: Default::default(),
             names_cache: OnceLock::new(),
+            registry_cache: OnceLock::new(),
             jobs: crate::par::default_jobs(),
         }
     }
@@ -214,8 +217,18 @@ impl Workspace {
 
     /// The profile a file is read as.
     pub fn profile_of(&self, f: FileId) -> &Profile {
+        &self.profiles[self.profile_index_of(f)]
+    }
+
+    /// The index of the profile a file is read as.
+    pub(crate) fn profile_index_of(&self, f: FileId) -> usize {
         let root = self.file(f).meta.root;
-        &self.profiles[self.roots.get(root).map_or(0, |r| r.profile)]
+        self.roots.get(root).map_or(0, |r| r.profile)
+    }
+
+    /// Every profile, in index order.
+    pub(crate) fn profiles_iter(&self) -> impl Iterator<Item = &Profile> {
+        self.profiles.iter().map(|p| p.as_ref())
     }
 
     /// The script files of every root, in root order then path order.
@@ -389,6 +402,7 @@ impl Workspace {
     fn invalidate(&mut self) {
         self.event_cache = Default::default();
         self.names_cache = OnceLock::new();
+        self.registry_cache = OnceLock::new();
         let fresh = (0..self.files.len()).map(|_| OnceLock::new()).collect();
         let old = std::mem::replace(&mut self.cache, fresh);
         // Freeing every file's resolution costs tens of milliseconds on a large workspace:

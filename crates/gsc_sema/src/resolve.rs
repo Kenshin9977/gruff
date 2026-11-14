@@ -38,6 +38,9 @@ pub enum How {
     /// `[[ expr ]]()` or an ambiguous `->m()`.
     Dynamic,
     Unresolved,
+    /// A function registered under the literal keys of a registry call (`[[registry]]`): an
+    /// extra edge beside the call's own resolution, never the resolution of a reference.
+    Registry,
 }
 
 impl How {
@@ -54,6 +57,7 @@ impl How {
             How::Macro => "macro",
             How::Dynamic => "dynamic",
             How::Unresolved => "unresolved",
+            How::Registry => "registry",
         }
     }
 
@@ -68,6 +72,7 @@ impl How {
                 | How::Qualified
                 | How::Method
                 | How::Macro
+                | How::Registry
         )
     }
 }

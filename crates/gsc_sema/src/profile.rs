@@ -9,6 +9,7 @@ use gsc_syntax::{Dialect, FeatureValue, Gate};
 use crate::data::{Catalogue, FieldCatalogue};
 use crate::events::EventCatalogue;
 use crate::modes::ModeOverrides;
+use crate::registry::Registry;
 
 /// How bare names reach other files: the engine family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,6 +190,8 @@ pub struct Profile {
     pub names: Option<Arc<Dictionary>>,
     /// `gruff.toml`'s game modes of the project's files (`game-mode`, `[game-modes]`).
     pub modes: ModeOverrides,
+    /// `gruff.toml`'s callback registries (`[[registry]]`).
+    pub registries: Arc<[Registry]>,
 }
 
 impl Profile {
@@ -207,7 +210,14 @@ impl Profile {
             events: None,
             names: None,
             modes: ModeOverrides::default(),
+            registries: Arc::new([]),
         }
+    }
+
+    /// Declare the callback registries of `gruff.toml` (`[[registry]]`).
+    pub fn with_registries(mut self, registries: Vec<Registry>) -> Profile {
+        self.registries = registries.into();
+        self
     }
 
     /// Set the game modes `gruff.toml` gives the project's files.

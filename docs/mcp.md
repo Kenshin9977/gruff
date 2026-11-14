@@ -40,6 +40,10 @@ edits files sees its changes on the next call.
 | `gsc_builtin` | `name` | Per VM and kind: parameter types, arity, and how it was verified (engine table, handler emulation, corpus correction, `max_checked = false`, partial catalogue, name source). Suggestions for a misspelling; script functions of the same name. |
 | `gsc_hash` | `text` or `value`, `family` | A string hashed with each of the game's families, or a value (`0x...`, `function_1a2b3c4d`, `hash_...`) named from every name the workspace and the catalogue know (definitions, namespaces, file paths, fields, events, builtins). |
 
+With `[[registry]]` in gruff.toml ([Callback registries](configuration.md#callback-registries)),
+`gsc_callers`, `gsc_callees` and `gsc_definition` (at a position) also follow a call by literal
+keys to the functions registered under them, marked `registry`.
+
 Names are `ns::function`, `function`, `class::method`, a macro or a builtin name; `.name` is a
 field. Paths are printed relative to the first folder when under it, else as
 `<root label>:<path in the root>` (the labels are in `gsc_workspace`); both forms, absolute

@@ -366,6 +366,13 @@ impl Tools {
             .map(|(k, n)| format!("{n} {k}{}", if *k == "class" { "es" } else { "s" }))
             .collect();
         out.push_str(&format!("\ndefinitions: {}", kinds.join(", ")));
+        if ws.has_registries() {
+            let g = ws.registry_graph();
+            out.push_str(&format!(
+                "\nregistries: {} registrations, {} of {} calls with literal keys linked",
+                g.registrations, g.linked, g.calls
+            ));
+        }
         out.push_str(&format!(
             "\npaths: relative to {} when under it, else `<root label>:<path>`",
             w.base.display()
@@ -493,6 +500,24 @@ impl Tools {
 
     /// What a target argument (`name`, or `file` + `line` + `column`) designates.
     fn target(&mut self, args: &Value) -> Result<(Option<Symbol>, Vec<DefId>, String), String> {
+        let (sym, defs, what, registered) = self.target_full(args)?;
+        match sym {
+            Some(s) => Ok((Some(s), defs, what)),
+            // A call that resolves to nothing but reaches functions through a registry.
+            None if !registered.is_empty() => {
+                Ok((Some(Symbol::Def(registered[0])), registered, what))
+            }
+            None => Err(format!("nothing to resolve at {what}")),
+        }
+    }
+
+    /// The symbol of `name` or of a position, its definitions, how to name it, and the
+    /// functions a call at that position reaches through a callback registry.
+    #[allow(clippy::type_complexity)]
+    fn target_full(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Option<Symbol>, Vec<DefId>, String, Vec<DefId>), String> {
         let name = str_arg(args, "name").map(str::to_owned);
         let file = str_arg(args, "file").map(str::to_owned);
         let has_builtin = {
@@ -526,11 +551,9 @@ impl Tools {
                 Some(Symbol::Def(d)) => vec![*d],
                 _ => Vec::new(),
             };
+            let registered = w.ws.registry_targets_at(f, off);
             let what = format!("{}:{line}", w.show(f));
-            return match sym {
-                Some(s) => Ok((Some(s), defs, what)),
-                None => Err(format!("nothing to resolve at {what}")),
-            };
+            return Ok((sym, defs, what, registered));
         }
         let name = name.ok_or("give `name`, or `file` and `line`")?;
         if let Some(field) = name.strip_prefix('.') {
@@ -539,25 +562,29 @@ impl Tools {
                 Some(Symbol::Field(cfg.ident(field))),
                 Vec::new(),
                 name.clone(),
+                Vec::new(),
             ));
         }
         let defs = Self::defs_named(w, &name);
         if defs.is_empty() {
             if has_builtin {
                 let lower = name.trim_end_matches("()").to_ascii_lowercase();
-                return Ok((Some(Symbol::Builtin(lower)), defs, name));
+                return Ok((Some(Symbol::Builtin(lower)), defs, name, Vec::new()));
             }
             return Err(format!(
                 "no definition named `{name}` (try gsc_find_symbol; fields are `.name`)"
             ));
         }
-        Ok((Some(Symbol::Def(defs[0])), defs, name))
+        Ok((Some(Symbol::Def(defs[0])), defs, name, Vec::new()))
     }
 
     fn definition(&mut self, args: &Value) -> Result<String, String> {
-        let (sym, defs, what) = self.target(args)?;
+        let (sym, defs, what, registered) = self.target_full(args)?;
         let w = self.ready();
         let mut out = Vec::new();
+        if sym.is_none() && registered.is_empty() {
+            return Err(format!("nothing to resolve at {what}"));
+        }
         for &d in defs.iter().take(10) {
             let mut s = Self::def_line(w, d);
             let def = w.ws.def(d);
@@ -597,6 +624,15 @@ impl Tools {
             )),
             Some(Symbol::File(f)) => out.push(format!("file {}", w.show(f))),
             _ => {}
+        }
+        for &d in registered.iter().filter(|d| !defs.contains(d)).take(10) {
+            out.push(format!("registry -> {}", Self::def_line(w, d)));
+        }
+        if registered.len() > 10 {
+            out.push(format!(
+                "... {} more registered functions",
+                registered.len() - 10
+            ));
         }
         if out.is_empty() {
             return Err(format!("no definition for `{what}`"));
@@ -680,8 +716,9 @@ impl Tools {
                 } else {
                     String::new()
                 };
+                let via = if c.registry { "  (registry)" } else { "" };
                 items.push(format!(
-                    "{from}  {}:{}{target}",
+                    "{from}  {}:{}{target}{via}",
                     w.show(c.file),
                     lines.join(",")
                 ));
@@ -723,7 +760,8 @@ impl Tools {
                     };
                     match c.to {
                         Callee::Def(t) => format!(
-                            "{}{times}  line {line} -> {}",
+                            "{}{}{times}  line {line} -> {}",
+                            if c.registry { "registry " } else { "" },
                             w.ws.def(t).qualified(),
                             w.at(t.file, w.ws.def(t).name_range.start())
                         ),
