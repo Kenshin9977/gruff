@@ -1,0 +1,22 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f() line 1
+locals: y
+   0    3  LoadGlobal level
+   1    3  FuncRef &g
+   2    3  StoreField x
+   3    4  FuncRef &maps\mp\_utility::g
+   4    4  StoreLocal y
+   5    5  Const 1
+   6    5  Call maps\mp\_utility::g/1
+   7    5  Pop
+   8    6  Const 1
+   9    6  WaitFrame
+  10    7  Call g/0 childthread
+  11    7  Pop
+  12    9  Const 0.05
+  13    9  Wait
+  14   11  WaittillFrameEnd
+  15   12  Return

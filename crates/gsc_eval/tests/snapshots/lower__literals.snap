@@ -1,0 +1,62 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f() line 1
+locals: a b c d e e2 s t u n h v arr arr2 st sp sz neg bn nt
+   0    3  Const 1
+   1    3  StoreLocal a
+   2    3  Const 31
+   3    3  StoreLocal b
+   4    3  Const 0.5
+   5    3  StoreLocal c
+   6    3  Const 0.25
+   7    3  StoreLocal d
+   8    3  Const -3
+   9    3  StoreLocal e
+  10    3  Const -2.5
+  11    3  StoreLocal e2
+  12    4  Const "a\"b\n"
+  13    4  StoreLocal s
+  14    5  Const 1
+  15    5  StoreLocal t
+  16    5  Const 0
+  17    5  StoreLocal u
+  18    5  Const undefined
+  19    5  StoreLocal n
+  20    6  Const #7da31dd0c8ad7024
+  21    6  StoreLocal h
+  22    7  Const 1
+  23    7  Const 2.5
+  24    7  LoadLocal a
+  25    7  MakeVector
+  26    7  StoreLocal v
+  27    8  MakeArray 0
+  28    8  StoreLocal arr
+  29    9  Const 1
+  30    9  Const "two"
+  31    9  LoadLocal a
+  32    9  MakeArray 3
+  33    9  StoreLocal arr2
+  34   10  Const 1
+  35   10  Const 2
+  36   10  Const 3
+  37   10  MakeStruct [x, y, z]
+  38   10  StoreLocal st
+  39   11  Call spawnstruct/0
+  40   11  StoreLocal sp
+  41   12  LoadLocal arr2
+  42   12  Size
+  43   12  StoreLocal sz
+  44   13  LoadLocal a
+  45   13  Un Neg
+  46   13  StoreLocal neg
+  47   14  LoadLocal a
+  48   14  Un BitNot
+  49   14  StoreLocal bn
+  50   15  LoadLocal a
+  51   15  Un Not
+  52   15  StoreLocal nt
+  53   16  LoadLocal h
+  54   16  ReturnValue
+  55   17  Return

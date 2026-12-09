@@ -1,0 +1,23 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f(a, &b, c = .., d = ..) line 1
+locals: a b c d x y
+   0    1  LoadLocal c
+   1    1  JumpIfDefined 4
+   2    1  Const 2
+   3    1  StoreLocal c
+   4    1  LoadLocal d
+   5    1  JumpIfDefined 10
+   6    1  LoadLocal a
+   7    1  Const 1
+   8    1  Bin +
+   9    1  StoreLocal d
+  10    3  LoadLocal c
+  11    3  StoreLocal x
+  12    4  LoadLocal x
+  13    4  StoreLocal y
+  14    5  LoadLocal y
+  15    5  ReturnValue
+  16    6  Return

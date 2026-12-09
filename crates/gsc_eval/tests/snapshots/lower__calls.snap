@@ -1,0 +1,54 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f(ent) line 3
+locals: ent x fp fq r
+   0    5  Call g/0
+   1    5  Pop
+   2    6  Const 1
+   3    6  Const 2
+   4    6  Call g/2
+   5    6  StoreLocal x
+   6    7  LoadLocal x
+   7    7  Call other::h/1
+   8    7  Pop
+   9    8  LoadLocal ent
+  10    8  Call g/0 self
+  11    8  Pop
+  12    9  LoadLocal ent
+  13    9  Const 1
+  14    9  Call g/1 thread self
+  15    9  Pop
+  16   10  LoadGlobal self
+  17   10  Call g/0 childthread self
+  18   10  Pop
+  19   11  Call g/0 thread
+  20   11  Pop
+  21   12  FuncRef &g
+  22   12  StoreLocal fp
+  23   13  FuncRef &other::h
+  24   13  StoreLocal fq
+  25   14  LoadLocal fp
+  26   14  Const 1
+  27   14  Call [[ ]]/1
+  28   14  Pop
+  29   15  LoadGlobal self
+  30   15  LoadLocal fp
+  31   15  Const 2
+  32   15  Const 3
+  33   15  Call [[ ]]/2 self
+  34   15  StoreLocal r
+  35   16  LoadLocal ent
+  36   16  LoadGlobal level
+  37   16  LoadField callbacks
+  38   16  Const "x"
+  39   16  LoadIndex
+  40   16  Call [[ ]]/0 thread self
+  41   16  Pop
+  42   17  LoadLocal x
+  43   17  Call isdefined/1
+  44   17  Pop
+  45   18  LoadLocal x
+  46   18  ReturnValue
+  47   19  Return

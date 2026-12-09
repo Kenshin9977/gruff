@@ -1,0 +1,38 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f() line 1
+locals: r
+   0    3  LoadGlobal self
+   1    3  Const #7405a475b731576d
+   2    3  Const #5926cb82738c446b
+   3    3  Endon 2
+   4    4  LoadGlobal self
+   5    4  Const #2f63dc4c8601ec8c
+   6    4  Const #2f63df4c8601f1a5
+   7    4  Waittill events=2 binds=0
+   8    4  StoreLocal r
+   9    5  LoadGlobal self
+  10    5  Const #2f63de4c8601eff2
+  11    5  Waittill events=1 binds=0
+  12    5  Pop
+  13    6  LoadGlobal level
+  14    6  Const #2f63d94c8601e773
+  15    6  Const #2f63d84c8601e5c0
+  16    6  Const #2f63db4c8601ead9
+  17    6  Waittill events=3 binds=0
+  18    6  Pop
+  19    7  LoadGlobal self
+  20    7  Const #2f63da4c8601e926
+  21    7  Const 1
+  22    7  MakeStruct [x]
+  23    7  Notify 2
+  24    8  Const 2
+  25    8  WaitFrame
+  26    9  Const 1
+  27    9  WaitFrame
+  28   10  LoadLocal r
+  29   10  LoadField _notify
+  30   10  ReturnValue
+  31   11  Return

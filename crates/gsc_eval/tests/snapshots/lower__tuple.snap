@@ -1,0 +1,21 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f(v) line 1
+locals: v a b $t0
+   0    3  LoadLocal v
+   1    3  StoreLocal $t0
+   2    3  LoadLocal $t0
+   3    3  Const 0
+   4    3  LoadIndex
+   5    3  StoreLocal a
+   6    3  LoadLocal $t0
+   7    3  Const 1
+   8    3  LoadIndex
+   9    3  StoreLocal b
+  10    4  LoadLocal a
+  11    4  LoadLocal b
+  12    4  Bin +
+  13    4  ReturnValue
+  14    5  Return

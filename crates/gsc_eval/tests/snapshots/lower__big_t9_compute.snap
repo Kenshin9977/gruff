@@ -1,0 +1,105 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: compute.listing()
+---
+function compute(values, scale = .., ...) line 33
+locals: values scale vararg total v extra table callback $arr0 $keys0 $i0 $arr1 $keys1 $i1
+   0   33  LoadLocal scale
+   1   33  JumpIfDefined 4
+   2   33  Const 1
+   3   33  StoreLocal scale
+   4   35  Const 0
+   5   35  StoreLocal total
+   6   36  LoadLocal values
+   7   36  Dup
+   8   36  StoreLocal $arr0
+   9   36  IterKeys
+  10   36  StoreLocal $keys0
+  11   36  Const 0
+  12   36  StoreLocal $i0
+  13   36  LoadLocal $i0
+  14   36  LoadLocal $keys0
+  15   36  Size
+  16   36  Bin <
+  17   36  JumpIfFalse 40
+  18   36  LoadLocal $arr0
+  19   36  LoadLocal $keys0
+  20   36  LoadLocal $i0
+  21   36  LoadIndex
+  22   36  LoadIndex
+  23   36  StoreLocal v
+  24   38  LoadLocal total
+  25   38  LoadLocal v
+  26   38  Call isdefined/1
+  27   38  JumpIfFalse 30
+  28   38  LoadLocal v
+  29   38  Jump 31
+  30   38  Const 0
+  31   38  LoadLocal scale
+  32   38  Bin *
+  33   38  Bin +
+  34   38  StoreLocal total
+  35   36  LoadLocal $i0
+  36   36  Const 1
+  37   36  Bin +
+  38   36  StoreLocal $i0
+  39   36  Jump 13
+  40   40  LoadLocal vararg
+  41   40  Dup
+  42   40  StoreLocal $arr1
+  43   40  IterKeys
+  44   40  StoreLocal $keys1
+  45   40  Const 0
+  46   40  StoreLocal $i1
+  47   40  LoadLocal $i1
+  48   40  LoadLocal $keys1
+  49   40  Size
+  50   40  Bin <
+  51   40  JumpIfFalse 71
+  52   40  LoadLocal $arr1
+  53   40  LoadLocal $keys1
+  54   40  LoadLocal $i1
+  55   40  LoadIndex
+  56   40  LoadIndex
+  57   40  StoreLocal extra
+  58   42  LoadLocal total
+  59   42  LoadLocal extra
+  60   42  Dup
+  61   42  JumpIfDefined 64
+  62   42  Pop
+  63   42  Const 0
+  64   42  Bin +
+  65   42  StoreLocal total
+  66   40  LoadLocal $i1
+  67   40  Const 1
+  68   40  Bin +
+  69   40  StoreLocal $i1
+  70   40  Jump 47
+  71   44  MakeArray 0
+  72   44  StoreLocal table
+  73   45  LoadLocal table
+  74   45  Const #2f63dc4c8601ec8c
+  75   45  LoadLocal total
+  76   45  StoreIndex
+  77   45  StoreLocal table
+  78   46  LoadLocal table
+  79   46  Const #2f63df4c8601f1a5
+  80   46  LoadLocal table
+  81   46  Const #2f63df4c8601f1a5
+  82   46  LoadIndex
+  83   46  Const 0
+  84   46  LoadLocal total
+  85   46  Const 2
+  86   46  Bin *
+  87   46  StoreIndex
+  88   46  StoreIndex
+  89   46  StoreLocal table
+  90   47  FuncRef &big_t9::track
+  91   47  StoreLocal callback
+  92   48  LoadGlobal self
+  93   48  LoadLocal callback
+  94   48  Call [[ ]]/0 self
+  95   48  Pop
+  96   49  LoadLocal table
+  97   49  ReturnValue
+  98   50  Return
