@@ -40,6 +40,14 @@ edits files sees its changes on the next call.
 | `gsc_builtin` | `name` | Per VM and kind: parameter types, arity, and how it was verified (engine table, handler emulation, corpus correction, `max_checked = false`, partial catalogue, name source). Suggestions for a misspelling; script functions of the same name. |
 | `gsc_hash` | `text` or `value`, `family` | A string hashed with each of the game's families, or a value (`0x...`, `function_1a2b3c4d`, `hash_...`) named from every name the workspace and the catalogue know (definitions, namespaces, file paths, fields, events, builtins). |
 
+Two more tools evaluate code rather than look it up ([the evaluator](eval.md)); they never run
+anything but GSC semantics on values, so they stay read-only:
+
+| Tool | Arguments | Answer |
+|---|---|---|
+| `gsc_constants` | `name`, `file` | Constant propagation over one function: each assignment's value when the code alone decides it, `varies (in loop at line N)`, or `unknown (why)`; loop timing from known waits. |
+| `gsc_simulate` | `name`, `file`, `args`, `self`, `inputs`, `players`, `ents`, `dvars`, `assume`, `frame_s`, `max_time_s`, `max_steps`, `seed`, `runs`, `watch`, `notify_at` | Runs the function on a virtual clock (threads, waits, notify/waittill/endon): outcome, virtual time, folded trace of writes, final locals, `level.*` writes, the unknowns that reached the result, threads left waiting, Monte Carlo min/median/max with `runs`. Under about 4 KB. |
+
 With `[[registry]]` in gruff.toml ([Callback registries](configuration.md#callback-registries)),
 `gsc_callers`, `gsc_callees` and `gsc_definition` (at a position) also follow a call by literal
 keys to the functions registered under them, marked `registry`.

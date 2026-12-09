@@ -318,6 +318,7 @@ version = "0.4.0"
 dependencies = [
  "clap",
  "gsc_check",
+ "gsc_eval",
  "gsc_fmt",
  "gsc_hash",
  "gsc_index",
@@ -404,6 +405,7 @@ name = "gsc_mcp"
 version = "0.4.0"
 dependencies = [
  "gsc_check",
+ "gsc_eval",
  "gsc_hash",
  "gsc_lsp",
  "gsc_sema",
