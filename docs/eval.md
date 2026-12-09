@@ -24,7 +24,7 @@ Two levels:
 ## Running it
 
 From an agent, through [the MCP server](mcp.md): `gsc_constants {name, file?, frame_s?}` and
-`gsc_simulate {name, file?, args?, self?, inputs?, players?, ents?, dvars?, assume?, frame_s?,
+`gsc_simulate {name, file?, args?, self?, inputs?, players?, ents?, dvars?, assume?, skip?, frame_s?,
 max_time_s?, max_steps?, seed?, runs?, watch?, notify_at?}`.
 
 From the command line, on a workspace loaded like `gruff mcp` loads it (the folders default to
@@ -52,9 +52,10 @@ Every key is optional; an unknown key is an error, so a typo is never silently i
 | `dvars` | Dvar values by name: `{"scr_zombie_speed": 2}`. |
 | `assume` | Branch conditions to take as true or false where the value is unknown, by `"file:line"` as the report prints it (a bare line number is in the entry's file): `{"scripts/zm/zm_meter.gsc:41": true}`. |
 | `frame_s` | Server frame length in seconds (default 0.05). Waits round up to whole frames. |
+| `skip` | Calls not to run, by `name` or `ns::name` (script functions or builtins): a list (`["zm_quest::set_progress"]`: each call gives `unknown (skipped call ...)`) or an object giving the value each returns (`{"zm_round::is_special_round": 0, "show_ui": null}`). A thread call does nothing. For side calls (UI, sound, dialogue) and predicates that would stop the run on game state the question does not need. When the run stops inside a call made by the entry function, the report names that call. |
 | `max_time_s`, `max_steps` | Limits: virtual time (default 3600 s) and instructions executed (default 2,000,000). Also `max_depth` (64) and `max_threads` (512). |
 | `seed` | Concrete random values from this seed. Without it, random builtins give ranges: `randomint(10)` is `0 .. 9`. |
-| `runs` | Monte Carlo: run this many times (seeds `seed`, `seed+1`...) and report min / median / max of the time and of the watched values. |
+| `runs` | Monte Carlo: run this many times (seeds `seed`, `seed+1`...) and report min / median / max of the time and of the watched values; a target written in only some runs says in how many (`set in 93 of 300 runs`), e.g. which element of an input array a random pick changed. |
 | `watch` | More targets to trace besides the entry's locals and the `level.*` / `self.*` fields: `["level.zombie_vars.x"]`. |
 | `notify_at` | Events to send at a virtual time: `[{"at": 2.5, "target": "level", "event": "start_of_round", "args": []}]`. Targets: `level`, `self`, `players[N]`, `level.x`. |
 | `int_division` | `"truncate"` (default) or `"float"`: how `int / int` behaves, an open question for some games. |

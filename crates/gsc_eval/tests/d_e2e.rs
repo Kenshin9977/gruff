@@ -92,6 +92,10 @@ fn unknown_dvar_stops_then_assume_continues() {
         t.contains("getdvarint(\"scr_fast\"): dvar not given"),
         "{t}"
     );
+    assert!(
+        t.contains("hint: give dvar scr_fast (\"dvars\": {\"scr_fast\": ...})"),
+        "{t}"
+    );
     let t = run("by_dvar", json!({ "assume": { "17": false } }));
     assert!(t.contains("outcome: returned 2"), "{t}");
     let t = run("by_dvar", json!({ "dvars": { "scr_fast": 1 } }));

@@ -30,6 +30,7 @@ pub const KEYS: &[&str] = &[
     "notify_at",
     "trace_repeat",
     "int_division",
+    "skip",
 ];
 
 /// The objects an input path may start with.
@@ -114,6 +115,25 @@ pub fn parse(ws: &Workspace, entry: DefId, j: &J) -> Result<SimRequest, String> 
             .into_iter()
             .map(|s| s.to_ascii_lowercase())
             .collect();
+    }
+    if let Some(s) = m.get("skip") {
+        let name = |s: &str| s.trim().trim_end_matches("()").trim().to_ascii_lowercase();
+        req.skip = match s {
+            J::Object(o) => o
+                .iter()
+                .map(|(k, v)| (name(k), Some(from_json(v))))
+                .collect(),
+            _ => strings(s, "skip")
+                .map_err(|_| {
+                    "`skip` must be a list of function names, or an object {\"name\": value \
+                     returned}"
+                        .to_owned()
+                })?
+                .iter()
+                .map(|s| (name(s), None))
+                .collect(),
+        };
+        req.skip.retain(|(n, _)| !n.is_empty());
     }
     if let Some(n) = m.get("notify_at") {
         req.notify_at = notify_at(n)?;

@@ -79,7 +79,10 @@ fn fill_loop_time_depends_on_players_in_zone() {
 fn fill_loop_without_inputs_says_what_is_missing() {
     let t = text(&[("scripts/fill.gsc", FILL)], "t7", "fill_pouch", json!({}));
     assert!(t.contains("outcome: stopped at scripts/fill.gsc:9"), "{t}");
-    assert!(t.contains("self.in_zone"), "{t}");
+    assert!(
+        t.contains("hint: give self.in_zone (\"inputs\": {\"self.in_zone\": ...})"),
+        "{t}"
+    );
 }
 
 #[test]
@@ -346,4 +349,206 @@ function bump()
     let (_, s) = mc.watched.iter().find(|(k, _)| k == "return").unwrap();
     assert_eq!((s.min, s.max), (1.0, 1.0), "{}", r.to_text());
     assert!(matches!(r.outcome, Outcome::Returned(Value::Int(1))));
+}
+
+const PICKER: &str = "#namespace pick;
+
+function on_round( params )
+{
+    if ( is_special( params.round ) )
+    {
+        return;
+    }
+    show_progress( params.round );
+    order = arrayrandomize( level.boxes );
+    foreach ( box in order )
+    {
+        if ( box.active )
+        {
+            continue;
+        }
+        if ( arraycontains( level.blocked, box.id ) )
+        {
+            continue;
+        }
+        box activate();
+        break;
+    }
+}
+
+function is_special( n )
+{
+    if ( level.special_rounds[ n ] )
+    {
+        return 1;
+    }
+    return 0;
+}
+
+function show_progress( n )
+{
+    if ( level.ui.ready )
+    {
+        level.ui.value = n;
+    }
+}
+
+function activate()
+{
+    self.active = 1;
+    self thread hum();
+}
+
+function hum()
+{
+    for ( ;; )
+    {
+        wait 1;
+        if ( level.hum_volume > 0 )
+        {
+            level.hums++;
+        }
+    }
+}
+";
+
+fn boxes() -> serde_json::Value {
+    json!([
+        { "id": 0, "active": 0 },
+        { "id": 1, "active": 0 },
+        { "id": 2, "active": 1 },
+        { "id": 3, "active": 0 },
+    ])
+}
+
+#[test]
+fn stop_inside_a_callee_names_the_call_to_skip() {
+    let files = [("scripts/pick.gsc", PICKER)];
+    let t = text(
+        &files,
+        "t7",
+        "on_round",
+        json!({ "args": [{ "round": 5 }] }),
+    );
+    assert!(t.contains("outcome: stopped at scripts/pick.gsc:28"), "{t}");
+    assert!(
+        t.contains("stopped inside pick::is_special, called at line 5"),
+        "{t}"
+    );
+    assert!(t.contains("\"skip\": {\"pick::is_special\": "), "{t}");
+}
+
+#[test]
+fn skip_with_and_without_a_value() {
+    let files = [("scripts/pick.gsc", PICKER)];
+    // A list: the call gives unknown, so the `if` on it stops.
+    let t = text(
+        &files,
+        "t7",
+        "on_round",
+        json!({ "args": [{ "round": 5 }], "skip": ["is_special"] }),
+    );
+    assert!(t.contains("skipped call pick::is_special"), "{t}");
+    assert!(t.contains("outcome: stopped at scripts/pick.gsc:5"), "{t}");
+    // An object: the call gives that value; the side call is skipped as a statement.
+    let r = sim(
+        &files,
+        "t7",
+        "on_round",
+        json!({
+            "args": [{ "round": 5 }],
+            "skip": { "pick::is_special": 0, "show_progress": null },
+            "inputs": { "level.boxes": boxes(), "level.blocked": [3], "level.hum_volume": 1 },
+            "seed": 4,
+            "max_time_s": 5,
+        }),
+    );
+    assert!(matches!(r.outcome, Outcome::Returned(_)), "{}", r.to_text());
+    let t = r.to_text();
+    assert!(
+        t.contains("skipped 1 call(s) to pick::show_progress"),
+        "{t}"
+    );
+    // The entry returned at once; the thread it started hums on into the time limit.
+    assert_eq!(r.time_s, 0.0, "{t}");
+    assert!(
+        t.contains("the entry function returned at 0 s; threads it started ran on"),
+        "{t}"
+    );
+    // Writes into input objects are traced under their input path.
+    assert!(
+        t.contains("level.boxes[0].active = 1") || t.contains("level.boxes[1].active = 1"),
+        "{t}"
+    );
+}
+
+#[test]
+fn threads_stopping_alike_make_one_note() {
+    const SRC: &str = "#namespace many;
+
+function main()
+{
+    for ( i = 0; i < 5; i++ )
+    {
+        level thread worker();
+    }
+    return 1;
+}
+
+function worker()
+{
+    if ( level.go )
+    {
+        level.done = 1;
+    }
+}
+";
+    let t = text(&[("scripts/many.gsc", SRC)], "t7", "main", json!({}));
+    assert!(t.contains("outcome: returned 1"), "{t}");
+    assert!(
+        t.contains("5 threads (thread 1 ...) stopped at scripts/many.gsc:14: condition unknown"),
+        "{t}"
+    );
+}
+
+#[test]
+fn monte_carlo_over_a_random_order() {
+    let files = [("scripts/pick.gsc", PICKER)];
+    let req = json!({
+        "args": [{ "round": 5 }],
+        "skip": { "pick::is_special": 0, "show_progress": null },
+        "inputs": { "level.boxes": boxes(), "level.blocked": [3], "level.hum_volume": 0 },
+        "runs": 200,
+        "max_time_s": 2,
+    });
+    let r = sim(&files, "t7", "on_round", req.clone());
+    let mc = r.monte_carlo.as_ref().unwrap();
+    let count = |k: &str| {
+        mc.watched
+            .iter()
+            .find(|(n, _)| n == k)
+            .map_or(0, |(_, s)| s.n)
+    };
+    let (a, b) = (
+        count("level.boxes[0].active"),
+        count("level.boxes[1].active"),
+    );
+    // Box 2 is active and box 3 blocked: boxes 0 and 1 share the runs.
+    assert_eq!(a + b, 200, "{}", r.to_text());
+    assert!(a > 60 && b > 60, "{a} {b}");
+    assert_eq!(count("level.boxes[3].active"), 0);
+    let t = r.to_text();
+    assert!(t.contains(" of 200 runs)"), "{t}");
+    // Without a seed the order is unknown, and says how to get one.
+    let t = text(
+        &files,
+        "t7",
+        "on_round",
+        json!({
+            "args": [{ "round": 5 }],
+            "skip": { "pick::is_special": 0, "show_progress": null },
+            "inputs": { "level.boxes": boxes(), "level.blocked": [] },
+        }),
+    );
+    assert!(t.contains("the order is random (give a seed"), "{t}");
 }

@@ -72,6 +72,33 @@ fn whys(v: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// The request key that would supply the first game value `reason` says is missing
+/// (`"... X not set by the simulated code nor given as input"`): `"inputs": {"level.x": ...}`,
+/// `"players": [{"x": ...}]`, `"dvars": {...}`.
+fn input_hint(reason: &str) -> Option<String> {
+    const MISSING: &str = " not set by the simulated code nor given as input";
+    if let Some(at) = reason.find("\"): dvar not given") {
+        let name = reason[..at].rsplit('"').next()?;
+        return Some(format!("dvar {name} (\"dvars\": {{\"{name}\": ...}})"));
+    }
+    let at = reason.find(MISSING)?;
+    let head = &reason[..at];
+    let path = head
+        .rsplit([' ', '(', ';'])
+        .next()
+        .filter(|p| !p.is_empty())?;
+    if let Some(rest) = path.strip_prefix("players[") {
+        let (i, field) = rest.split_once("].")?;
+        return Some(format!(
+            "players[{i}].{field} (\"players\": [{{\"{field}\": ...}}, ...], entry {i})"
+        ));
+    }
+    let root = path.split('.').next()?;
+    ["level", "self", "game", "anim", "world"]
+        .contains(&root)
+        .then(|| format!("{path} (\"inputs\": {{\"{path}\": ...}})"))
+}
+
 /// An unknowns entry without its count suffix (" (x12)").
 fn strip_count(u: &str) -> &str {
     match u.rfind(" (x") {
@@ -119,13 +146,17 @@ fn trace_line(t: &TraceLine, files: Option<&dyn Fn(&TraceLine) -> String>) -> St
     s
 }
 
-fn stats(s: &Stats) -> String {
-    format!(
+fn stats(s: &Stats, runs: u32) -> String {
+    let mut t = format!(
         "min {} / median {} / max {}",
         num(s.min),
         num(s.median),
         num(s.max)
-    )
+    );
+    if s.n > 0 && s.n < runs {
+        let _ = write!(t, " (set in {} of {runs} runs)", s.n);
+    }
+    t
 }
 
 /// Push up to [`LIST_LINES`] items under `title`, with the count of the rest.
@@ -162,8 +193,9 @@ pub fn sim_text(r: &SimReport, ws: Option<&Workspace>) -> String {
                 influence.push(why.trim().to_owned());
             }
             if reason.contains("unknown") && *line > 0 {
+                let give = input_hint(reason).unwrap_or_else(|| "the missing value".to_owned());
                 hint = Some(format!(
-                    "hint: give the missing value as input, or continue with \"assume\": \
+                    "hint: give {give} as input, or continue with \"assume\": \
                      {{\"{file}:{line}\": true}} (or false)"
                 ));
             }
@@ -248,9 +280,9 @@ pub fn sim_text(r: &SimReport, ws: Option<&Workspace>) -> String {
 
     if let Some(mc) = &r.monte_carlo {
         let _ = writeln!(tail, "monte carlo: {} runs", mc.runs);
-        let _ = writeln!(tail, "  time (s): {}", stats(&mc.time_s));
+        let _ = writeln!(tail, "  time (s): {}", stats(&mc.time_s, mc.runs));
         for (n, s) in mc.watched.iter().take(LIST_LINES) {
-            let _ = writeln!(tail, "  {n}: {}", stats(s));
+            let _ = writeln!(tail, "  {n}: {}", stats(s, mc.runs));
         }
         if !mc.outcomes.is_empty() {
             let o: Vec<String> = mc

@@ -261,6 +261,7 @@ fn limit_waiting_monte_carlo_and_notes() {
             min: 1.0,
             median: 2.5,
             max: 9.25,
+            n: 100,
         },
         watched: vec![(
             "level.kills".to_owned(),
@@ -268,6 +269,7 @@ fn limit_waiting_monte_carlo_and_notes() {
                 min: 3.0,
                 median: 5.0,
                 max: 9.0,
+                n: 60,
             },
         )],
         outcomes: vec![
@@ -278,6 +280,7 @@ fn limit_waiting_monte_carlo_and_notes() {
     let t = r.to_text();
     assert!(t.contains("outcome: limit reached: max_time_s"), "{t}");
     assert!(t.contains("monte carlo: 100 runs"), "{t}");
+    assert!(t.contains("(set in 60 of 100 runs)"), "{t}");
     assert!(t.contains("time (s): min 1 / median 2.5 / max 9.25"), "{t}");
     assert!(t.contains("level.kills: min 3 / median 5 / max 9"), "{t}");
     assert!(

@@ -60,6 +60,8 @@ pub fn eval_props(sim: bool) -> Value {
                     "description": "Branch conditions to take as true/false where the value is unknown, by \"file:line\" as the report prints it (a bare line number means the function's file): `{\"scripts/zm/x.gsc:120\": true}`.",
                     "additionalProperties": { "type": "boolean" } },
         "frame_s": { "type": "number", "exclusiveMinimum": 0, "description": "Server frame length in seconds (default 0.05)." },
+        "skip": { "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "object" }],
+                  "description": "Calls not to run, by `name` or `ns::name` (script functions or builtins): a list (each call gives `unknown (skipped call ...)`) or an object of the values they return (`{\"zm_round::is_special_round\": 0}`). For side calls (UI, sound, dialogue) and predicates that stop the run on game state the question does not need; the report names the call when a run stops inside one." },
         "max_time_s": { "type": "number", "exclusiveMinimum": 0, "description": "Stop after this much virtual time (default 3600)." },
         "max_steps": { "type": "integer", "minimum": 1, "description": "Stop after this many instructions (default 2000000)." },
         "seed": { "type": "integer", "minimum": 0, "description": "Concrete random values from this seed instead of ranges." },

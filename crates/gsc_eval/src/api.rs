@@ -95,6 +95,11 @@ pub struct SimRequest {
     /// Trace deduplication: after this many writes from the same line to the same target, only
     /// the first, the last and the count are kept (default 3).
     pub trace_repeat: u32,
+    /// Calls not to run (lower-case `name` or `ns::name`, script functions or builtins), with
+    /// the value such a call gives: `None` is Unknown("skipped call <name>"). A thread call
+    /// does nothing. For side calls (UI, sound, dialogue) that would stop the run on game state
+    /// the question does not need, and predicates whose answer is known (`is_special_round`).
+    pub skip: Vec<(String, Option<Value>)>,
 }
 
 impl SimRequest {
@@ -119,6 +124,7 @@ impl SimRequest {
             on_unknown_branch: UnknownBranch::Stop,
             semantics: Semantics::default(),
             trace_repeat: 3,
+            skip: Vec::new(),
         }
     }
 
@@ -224,6 +230,9 @@ pub struct Stats {
     pub min: f64,
     pub median: f64,
     pub max: f64,
+    /// How many runs gave a value (a target written in some runs only has fewer than `runs`);
+    /// 0: not counted (every run).
+    pub n: u32,
 }
 
 /// Monte Carlo results.
@@ -243,7 +252,8 @@ pub struct SimReport {
     /// `ns::name` of the entry.
     pub entry: String,
     pub outcome: Outcome,
-    /// Virtual time at the end.
+    /// Virtual time at the end; when the entry function returned and only the threads it
+    /// started ran on into a limit, the time it returned (a note gives the limit).
     pub time_s: f64,
     pub steps: u64,
     pub trace: Vec<TraceLine>,

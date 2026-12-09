@@ -136,6 +136,7 @@ struct RunCfg {
     sem: Semantics,
     trace_repeat: u32,
     watch: Vec<String>,
+    skip: Vec<(String, Option<Value>)>,
 }
 
 /// Trace folding state of one (file, line, target) key.
@@ -177,6 +178,10 @@ pub struct Vm<'ws> {
     entry_locals: Option<(Rc<ir::Function>, Vec<Value>)>,
     entry_returned_at: Option<u64>,
     scheduled: Vec<(Value, Rc<str>, Vec<Value>)>,
+    /// Calls not run because of `req.skip`, by name, counted.
+    skipped: IndexMap<String, u32>,
+    /// Threads other than the entry that stopped, by (file:line, reason).
+    thread_stops: IndexMap<(String, String), Vec<u32>>,
 }
 
 enum Target {
@@ -215,6 +220,8 @@ impl<'ws> Vm<'ws> {
             entry_locals: None,
             entry_returned_at: None,
             scheduled: Vec::new(),
+            skipped: IndexMap::new(),
+            thread_stops: IndexMap::new(),
         }
     }
 
@@ -317,7 +324,14 @@ impl<'ws> Vm<'ws> {
             sem: req.semantics,
             trace_repeat: req.trace_repeat.max(1),
             watch: req.watch.iter().map(|w| w.to_ascii_lowercase()).collect(),
+            skip: req
+                .skip
+                .iter()
+                .map(|(w, v)| (w.to_ascii_lowercase(), v.clone()))
+                .collect(),
         };
+        self.skipped.clear();
+        self.thread_stops.clear();
         self.ctx = BuiltinCtx::for_request(self.linker.ws, req);
         self.ctx.frame_s = frame_ms as f64 / 1000.0;
         self.globals = None;
@@ -394,7 +408,7 @@ impl<'ws> Vm<'ws> {
             })
             .collect();
         for (i, p) in players.iter().enumerate() {
-            self.register_path(p, &format!("players[{i}]"));
+            self.register_paths_deep(p, &format!("players[{i}]"), 3);
         }
         if req.inputs.players.is_some() {
             let arr = new_array(GscArray::from_values(players.iter().cloned()));
@@ -444,7 +458,7 @@ impl<'ws> Vm<'ws> {
             match obj.fields() {
                 Some(f) => {
                     f.borrow_mut().set((*last).into(), v.clone());
-                    self.register_path(v, &format!("{prefix}.{last}"));
+                    self.register_paths_deep(v, &format!("{prefix}.{last}"), 3);
                 }
                 None => self
                     .notes
@@ -479,6 +493,44 @@ impl<'ws> Vm<'ws> {
             v = next;
         }
         Some(v)
+    }
+
+    /// [`Vm::register_path`] for `v` and, `depth` levels down, its elements (`path[k]`) and
+    /// fields (`path.f`): writes into input objects are traced under their input path.
+    fn register_paths_deep(&mut self, v: &Value, path: &str, depth: u32) {
+        let Some(id) = v.object_id() else {
+            return;
+        };
+        if self.paths.contains_key(&id) {
+            return;
+        }
+        self.register_path(v, path);
+        if depth == 0 {
+            return;
+        }
+        let children: Vec<(String, Value)> = match v {
+            Value::Array(a) => a
+                .borrow()
+                .entries
+                .iter()
+                .map(|(k, x)| {
+                    (
+                        format!("{path}[{}]", value::display(&k.to_value())),
+                        x.clone(),
+                    )
+                })
+                .collect(),
+            Value::Struct(f) | Value::Entity(f, _) => f
+                .borrow()
+                .map
+                .iter()
+                .map(|(k, x)| (format!("{path}.{k}"), x.clone()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        for (p, x) in children {
+            self.register_paths_deep(&x, &p, depth - 1);
+        }
     }
 
     fn register_path(&mut self, v: &Value, path: &str) {
@@ -1177,10 +1229,23 @@ impl<'ws> Vm<'ws> {
 
     fn stop(&mut self, tid: ThreadId, reason: String) {
         let (file, line) = self.here(tid);
+        // Stopped inside a call of the entry function: say which one, it may be skippable.
+        let frames = &self.threads[tid.0 as usize].frames;
+        if tid.0 == 0 && frames.len() > 1 {
+            let callee = self.linker.ws.def(frames[1].func.def).qualified();
+            let f0 = &frames[0];
+            let at = f0.func.line_at(f0.pc.saturating_sub(1));
+            self.note(format!(
+                "stopped inside {callee}, called at line {at}: to bypass that call pass \
+                 \"skip\": {{\"{callee}\": <value it returns>}} (or [\"{callee}\"])"
+            ));
+        }
         if tid.0 != 0 {
             let at = format!("{}:{line}", self.rel(file));
-            self.notes
-                .push(format!("thread {} stopped at {at}: {reason}", tid.0));
+            self.thread_stops
+                .entry((at, reason.clone()))
+                .or_default()
+                .push(tid.0);
         }
         self.end_thread(tid, ThreadState::Stopped { reason, file, line });
     }
@@ -1230,6 +1295,15 @@ impl<'ws> Vm<'ws> {
                 return self.stop(tid, reason);
             }
         };
+        if let Some((name, given)) = self.skip_name(&tgt) {
+            *self.skipped.entry(name.clone()).or_default() += 1;
+            let v = match (mode, given) {
+                (CallMode::Normal, Some(v)) => v,
+                (CallMode::Normal, None) => Value::unknown(format!("skipped call {name}")),
+                _ => Value::Undefined,
+            };
+            return self.push(tid, v);
+        }
         match tgt {
             Target::Result(v) => self.push(tid, v),
             Target::Builtin(name) => {
@@ -1254,6 +1328,30 @@ impl<'ws> Vm<'ws> {
                 }
             },
         }
+    }
+
+    /// When `req.skip` names the call target (`name` or `ns::name`): the name to report and
+    /// the value the request gives the call.
+    fn skip_name(&self, tgt: &Target) -> Option<(String, Option<Value>)> {
+        if self.cfg.skip.is_empty() {
+            return None;
+        }
+        let (short, qualified) = match tgt {
+            Target::Script(d, name) => (name.to_string(), self.linker.ws.def(*d).qualified()),
+            Target::Builtin(name) => (name.to_string(), name.to_string()),
+            Target::Result(_) => return None,
+        };
+        let short = short
+            .rsplit("::")
+            .next()
+            .unwrap_or(&short)
+            .to_ascii_lowercase();
+        let qualified = qualified.to_ascii_lowercase();
+        self.cfg
+            .skip
+            .iter()
+            .find(|(s, _)| *s == short || *s == qualified)
+            .map(|(_, v)| (qualified, v.clone()))
     }
 
     fn builtin(&mut self, name: &str, self_obj: Option<&Value>, args: &[Value]) -> Value {
@@ -1529,8 +1627,8 @@ impl<'ws> Vm<'ws> {
             .collect();
         let t0 = &self.threads[0];
         let outcome = match (&self.limit, &t0.state) {
+            (_, ThreadState::Done(v)) => Outcome::Returned(v.clone()),
             (Some(l), _) => Outcome::Limit { which: *l },
-            (None, ThreadState::Done(v)) => Outcome::Returned(v.clone()),
             (None, ThreadState::Stopped { reason, file, line }) => Outcome::Stopped {
                 reason: reason.clone(),
                 file: self.rel(*file),
@@ -1549,21 +1647,50 @@ impl<'ws> Vm<'ws> {
             },
         };
         let mut notes = std::mem::take(&mut self.notes);
-        if let (Some(_), ThreadState::Done(v), Some(at)) =
+        for (name, n) in self.skipped.drain(..) {
+            notes.push(format!("skipped {n} call(s) to {name}"));
+        }
+        if let (Some(l), ThreadState::Done(_), Some(at)) =
             (&self.limit, &t0.state, self.entry_returned_at)
         {
-            notes.push(format!(
-                "the entry function returned {} at {} s; other threads ran on",
-                value::display(v),
-                at as f64 / 1000.0
-            ));
+            notes.insert(
+                0,
+                format!(
+                    "the entry function returned at {} s; threads it started ran on until \
+                     the {} limit at {} s",
+                    at as f64 / 1000.0,
+                    l.name(),
+                    self.ctx.now_ms as f64 / 1000.0
+                ),
+            );
+        }
+        for ((at, reason), ids) in self.thread_stops.drain(..) {
+            notes.push(match ids.as_slice() {
+                [one] => format!("thread {one} stopped at {at}: {reason}"),
+                _ => format!(
+                    "{} threads (thread {} ...) stopped at {at}: {reason}",
+                    ids.len(),
+                    ids[0]
+                ),
+            });
         }
         if !matches!(outcome, Outcome::Waiting { .. }) {
+            let mut alive: IndexMap<(String, u32, String), Vec<u32>> = IndexMap::new();
             for w in &waiting {
-                notes.push(format!(
-                    "thread {} still alive in {} (line {}): {}",
-                    w.thread, w.function, w.line, w.on
-                ));
+                alive
+                    .entry((w.function.clone(), w.line, w.on.clone()))
+                    .or_default()
+                    .push(w.thread);
+            }
+            for ((function, line, on), ids) in alive {
+                notes.push(match ids.as_slice() {
+                    [one] => format!("thread {one} still alive in {function} (line {line}): {on}"),
+                    _ => format!(
+                        "{} threads (thread {} ...) still alive in {function} (line {line}): {on}",
+                        ids.len(),
+                        ids[0]
+                    ),
+                });
             }
         }
         let snapshot = match (t0.frames.first(), &self.entry_locals) {
@@ -1593,7 +1720,10 @@ impl<'ws> Vm<'ws> {
         SimReport {
             entry,
             outcome,
-            time_s: self.ctx.now_ms as f64 / 1000.0,
+            time_s: match (&self.limit, self.entry_returned_at) {
+                (Some(_), Some(at)) => at as f64 / 1000.0,
+                _ => self.ctx.now_ms as f64 / 1000.0,
+            },
             steps: self.steps,
             trace: self.trace.drain(..).flatten().collect(),
             final_locals,
@@ -1621,6 +1751,10 @@ fn fresh_copy(req: &SimRequest) -> SimRequest {
     }
     r.inputs.paths.values_mut().for_each(&mut cp);
     r.inputs.ents.values_mut().flatten().for_each(&mut cp);
+    r.skip
+        .iter_mut()
+        .filter_map(|(_, v)| v.as_mut())
+        .for_each(&mut cp);
     r
 }
 
@@ -1718,6 +1852,7 @@ fn stats(v: &mut [f64]) -> Stats {
         min: v[0],
         median,
         max: v[n - 1],
+        n: n as u32,
     }
 }
 
