@@ -37,6 +37,5 @@ pub fn constants(ws: &Workspace, def: DefId) -> ConstReport {
 /// Level 2: run `req.entry` and report. `req.runs > 1`: Monte Carlo (one run per seed, the
 /// report carries the distributions in `monte_carlo`).
 pub fn simulate(ws: &Workspace, req: &SimRequest) -> SimReport {
-    // Task C: Monte Carlo loop over runs (seeds), filling `monte_carlo`.
-    Vm::new(ws).run(req)
+    Vm::new(ws).simulate(req)
 }

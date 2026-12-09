@@ -52,6 +52,15 @@ impl<'ws> Linker<'ws> {
         }
     }
 
+    /// Registers an already lowered function under its `def` (tests, embedders): later
+    /// [`Linker::function`] calls return it instead of lowering.
+    pub fn insert(&mut self, f: ir::Function) -> Rc<ir::Function> {
+        let f = Rc::new(f);
+        self.failed.remove(&f.def);
+        self.cache.insert(f.def, f.clone());
+        f
+    }
+
     /// The script function a call `ns::name(...)` (or bare `name(...)` when `ns` is `None`)
     /// written inside function `from` reaches; `None`: not a script function (the VM then tries
     /// the builtin stubs, then gives Unknown("unresolved call <name>")).
