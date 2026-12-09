@@ -1,0 +1,23 @@
+[package]
+name = "gsc_eval"
+description = "Partial evaluation and simulation of GSC functions outside the engine: constants, a threaded VM with a virtual clock, and unknowns that say why."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+gsc_hash.workspace = true
+gsc_syntax.workspace = true
+gsc_sema.workspace = true
+indexmap = "2"
+serde_json = "1"
+
+[dev-dependencies]
+insta.workspace = true
+
+[lints]
+workspace = true

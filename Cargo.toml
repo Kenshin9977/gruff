@@ -9,6 +9,7 @@ members = [
     "crates/gsc_fmt",
     "crates/gsc_lsp",
     "crates/gsc_mcp",
+    "crates/gsc_eval",
     "crates/gruff",
     "crates/gsc_wasm",
 ]
@@ -31,6 +32,7 @@ gsc_index = { path = "crates/gsc_index" }
 gsc_fmt = { path = "crates/gsc_fmt" }
 gsc_lsp = { path = "crates/gsc_lsp" }
 gsc_mcp = { path = "crates/gsc_mcp" }
+gsc_eval = { path = "crates/gsc_eval" }
 clap = { version = "4.5", features = ["derive"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 rowan = "0.16"
