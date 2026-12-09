@@ -51,6 +51,12 @@ the contracts between modules.
   Builtin or Unresolved); calling a pointer -> `Linker::resolve_func_ref(from, &FuncRef)`
   (Unresolved is retried from the caller), `None` -> builtin with `FuncRef::name()`.
   `Linker::insert(f)` registers an already lowered function under `f.def` (tests, embedders).
+  The lowerer emits `Callee::Named`/`FuncRef` `ns` as written: `None` for `f`, `Some("")` for
+  `::f`, `Some("util")` / `Some("maps\mp\_utility")` for qualified names.
+- **Script errors (A produces, C acts).** An operator or builtin on known operands that gives a
+  `"script error: "` Unknown stops the thread (`Stopped` with that reason and line).
+- **Runs.** Each run (each Monte Carlo seed) starts from a deep copy of the request's objects
+  (`value::deep_copy`, sharing kept): a run never sees a previous run's writes.
 - **Builtins (D provides, C uses).** `call_builtin` never suspends and never touches the VM;
   it reads/writes only `BuiltinCtx` (clock `now_ms`, `rng`, `dvars`, `inputs`, `players`,
   `unknowns`). Build it with `BuiltinCtx::for_request(ws, req)`: it fills `frame_s`, `rng`

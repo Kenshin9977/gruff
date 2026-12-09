@@ -266,6 +266,7 @@ impl<'ws> Vm<'ws> {
     /// Run `req` once, resetting the per-run state first (the linker cache is kept, so Monte
     /// Carlo runs reuse one `Vm`).
     pub fn run(&mut self, req: &SimRequest) -> SimReport {
+        let req = &fresh_copy(req);
         self.reset(req);
         let entry_name = self.linker.ws.def(req.entry).qualified();
         let f = match self.linker.function(req.entry) {
@@ -372,18 +373,26 @@ impl<'ws> Vm<'ws> {
             }
             Value::Entity(f, EntityKind::Player)
         };
-        let players: Vec<Value> = match &req.inputs.players {
-            None => Vec::new(),
-            Some(Players::Count(n)) => (0..*n as usize).map(|i| player(i, None)).collect(),
-            Some(Players::List(l)) => l
-                .iter()
-                .enumerate()
-                .map(|(i, v)| match v {
-                    Value::Struct(f) => player(i, Some(f)),
-                    v => v.clone(),
-                })
-                .collect(),
-        };
+        // The objects `BuiltinCtx::for_request` built (`players_from_inputs`): `getplayers()`,
+        // `level.players` and a `"self": "players[N]"` are the same objects.
+        let players: Vec<Value> = self
+            .ctx
+            .players
+            .iter()
+            .enumerate()
+            .map(|(i, v)| match v {
+                Value::Struct(f) => player(i, Some(f)),
+                Value::Entity(f, _) => {
+                    {
+                        let mut f = f.borrow_mut();
+                        f.open = true;
+                        f.label = format!("players[{i}]").into();
+                    }
+                    v.clone()
+                }
+                v => v.clone(),
+            })
+            .collect();
         for (i, p) in players.iter().enumerate() {
             self.register_path(p, &format!("players[{i}]"));
         }
@@ -756,12 +765,18 @@ impl<'ws> Vm<'ws> {
                 let b = self.pop(tid);
                 let a = self.pop(tid);
                 let r = value::binary_in(self.cfg.sem, op, &a, &b);
+                if self.script_error(tid, &r, a.is_unknown() || b.is_unknown()) {
+                    return;
+                }
                 self.fresh_unknown(&r, a.is_unknown() || b.is_unknown());
                 self.push(tid, r);
             }
             Instr::Un(op) => {
                 let a = self.pop(tid);
                 let r = value::unary(op, &a);
+                if self.script_error(tid, &r, a.is_unknown()) {
+                    return;
+                }
                 self.fresh_unknown(&r, a.is_unknown());
                 self.push(tid, r);
             }
@@ -841,13 +856,7 @@ impl<'ws> Vm<'ws> {
             }
             Instr::FuncRef { ns, name } => {
                 let from = self.frame(tid).func.def;
-                let f = match self.linker.resolve_call(from, ns.as_deref(), &name) {
-                    Some(def) => FuncRef::Script { def, name },
-                    None if builtins::is_stubbed(&name.to_ascii_lowercase()) => {
-                        FuncRef::Builtin(name)
-                    }
-                    None => FuncRef::Unresolved { ns, name },
-                };
+                let f = self.linker.func_ref(from, ns.as_deref(), &name);
                 self.push(tid, Value::Func(f));
             }
             Instr::Call {
@@ -942,6 +951,20 @@ impl<'ws> Vm<'ws> {
                 self.push(tid, v);
             }
             Instr::Unsupported(r) => self.stop(tid, format!("unsupported: {r}")),
+        }
+    }
+
+    /// An operation on known operands gave a "script error: ..." Unknown (`1 / 0`,
+    /// `"a" + undefined`): the engine would stop the thread there, so does the VM. True when
+    /// it stopped.
+    fn script_error(&mut self, tid: ThreadId, r: &Value, from_unknown: bool) -> bool {
+        match r.why() {
+            Some(why) if !from_unknown && why.starts_with("script error: ") => {
+                let why = why.to_owned();
+                self.stop(tid, why);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1193,15 +1216,13 @@ impl<'ws> Vm<'ws> {
                     None => Target::Builtin(name),
                 }
             }
-            (Callee::Pointer, Some(Value::Func(f))) => match f {
-                FuncRef::Script { def, name } => Target::Script(def, name),
-                FuncRef::Builtin(n) => Target::Builtin(n),
-                f @ FuncRef::Unresolved { .. } => {
-                    let why = format!("unresolved call {}", f.name());
-                    self.unknown(&why);
-                    Target::Result(Value::unknown(why))
+            (Callee::Pointer, Some(Value::Func(f))) => {
+                match (self.linker.resolve_func_ref(from, &f), &f) {
+                    (Some(d), FuncRef::Script { name, .. }) => Target::Script(d, name.clone()),
+                    (Some(d), _) => Target::Script(d, f.name().into()),
+                    (None, _) => Target::Builtin(f.name().into()),
                 }
-            },
+            }
             (Callee::Pointer, Some(u @ Value::Unknown(_))) => Target::Result(u),
             (Callee::Pointer, p) => {
                 let p = p.unwrap_or(Value::Undefined);
@@ -1213,6 +1234,9 @@ impl<'ws> Vm<'ws> {
             Target::Result(v) => self.push(tid, v),
             Target::Builtin(name) => {
                 let v = self.builtin(&name, selfv.as_ref(), &args);
+                if self.script_error(tid, &v, args.iter().any(Value::is_unknown)) {
+                    return;
+                }
                 let thread = !matches!(mode, CallMode::Normal);
                 self.push(tid, if thread { Value::Undefined } else { v });
                 if name.eq_ignore_ascii_case("delete") {
@@ -1243,8 +1267,11 @@ impl<'ws> Vm<'ws> {
         }
         match r {
             BuiltinResult::Value(v) => v,
+            // `call_builtin` logged it in `ctx` (counted); a host function may not have.
             BuiltinResult::Unknown(why) => {
-                self.unknown(&why);
+                if !self.ctx.unknown_counts.contains_key(&why) {
+                    self.unknown(&why);
+                }
                 Value::unknown(why)
             }
             BuiltinResult::NotABuiltin if lname == "delete" => Value::Undefined,
@@ -1554,12 +1581,15 @@ impl<'ws> Vm<'ws> {
                     .collect()
             })
             .unwrap_or_default();
-        let mut unknowns = std::mem::take(&mut self.unknowns);
-        for u in std::mem::take(&mut self.ctx.unknowns) {
-            if !unknowns.contains(&u) {
+        // The builtins' unknowns (with their counts), then the VM's own reasons.
+        let mut unknowns = self.ctx.unknowns_with_counts();
+        for u in std::mem::take(&mut self.unknowns) {
+            if !self.ctx.unknown_counts.contains_key(&u) {
                 unknowns.push(u);
             }
         }
+        self.ctx.unknowns.clear();
+        self.ctx.unknown_counts.clear();
         SimReport {
             entry,
             outcome,
@@ -1573,6 +1603,25 @@ impl<'ws> Vm<'ws> {
             monte_carlo: None,
         }
     }
+}
+
+/// `req` with its objects (self, args, inputs, players, ents) copied deeply, sharing kept, so
+/// that a run (one of a Monte Carlo series) starts from the request's state, not the previous
+/// run's.
+fn fresh_copy(req: &SimRequest) -> SimRequest {
+    let mut memo = HashMap::new();
+    let mut r = req.clone();
+    let mut cp = |v: &mut Value| *v = value::deep_copy(v, &mut memo);
+    if let Some(s) = r.self_obj.as_mut() {
+        cp(s);
+    }
+    r.args.iter_mut().for_each(&mut cp);
+    if let Some(Players::List(l)) = r.inputs.players.as_mut() {
+        l.iter_mut().for_each(&mut cp);
+    }
+    r.inputs.paths.values_mut().for_each(&mut cp);
+    r.inputs.ents.values_mut().flatten().for_each(&mut cp);
+    r
 }
 
 fn article(t: &str) -> String {

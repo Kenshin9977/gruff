@@ -346,10 +346,14 @@ fn is_macro_like(name: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
 }
 
+/// The qualifier of `ns::f` / `path\file::f` as written; `Some("")` for `::f` (the linker's
+/// spelling of "this file", see `Linker::resolve_call`).
 fn qualifier(q: &ast::QualifiedRef) -> Option<String> {
-    q.qualifier()
-        .map(|q| q.syntax().text().to_string().trim().to_owned())
-        .filter(|s| !s.is_empty())
+    Some(
+        q.qualifier()
+            .map(|q| q.syntax().text().to_string().trim().to_owned())
+            .unwrap_or_default(),
+    )
 }
 
 /// The name a string-like literal spells: `"name"`, `#"name"`, `#name` (lower-case).

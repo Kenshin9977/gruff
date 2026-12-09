@@ -437,6 +437,60 @@ impl Value {
     }
 }
 
+/// A copy of `v` whose arrays, structs and entities are new objects (fields copied deeply), so
+/// that a run cannot change the request it came from. `memo` (old object id -> copy) keeps
+/// sharing and cycles: an object reached twice is copied once (`self` = `players[0]` stays one
+/// object). Other values are cloned.
+pub fn deep_copy(v: &Value, memo: &mut std::collections::HashMap<usize, Value>) -> Value {
+    let Some(id) = v.object_id() else {
+        return v.clone();
+    };
+    if let Some(c) = memo.get(&id) {
+        return c.clone();
+    }
+    match v {
+        Value::Array(a) => {
+            let new = Rc::new(RefCell::new(GscArray::new()));
+            memo.insert(id, Value::Array(new.clone()));
+            let entries: Vec<(Key, Value)> = a
+                .borrow()
+                .entries
+                .iter()
+                .map(|(k, x)| (k.clone(), x.clone()))
+                .collect();
+            let entries = entries
+                .into_iter()
+                .map(|(k, x)| (k, deep_copy(&x, memo)))
+                .collect();
+            new.borrow_mut().entries = entries;
+            Value::Array(new)
+        }
+        Value::Struct(f) | Value::Entity(f, _) => {
+            let (open, label, map) = {
+                let f = f.borrow();
+                (f.open, f.label.clone(), f.map.clone())
+            };
+            let new = Rc::new(RefCell::new(Fields {
+                map: IndexMap::new(),
+                open,
+                label,
+            }));
+            let copy = match v {
+                Value::Entity(_, k) => Value::Entity(new.clone(), k.clone()),
+                _ => Value::Struct(new.clone()),
+            };
+            memo.insert(id, copy.clone());
+            let map = map
+                .into_iter()
+                .map(|(k, x)| (k, deep_copy(&x, memo)))
+                .collect();
+            new.borrow_mut().map = map;
+            copy
+        }
+        _ => v.clone(),
+    }
+}
+
 /// Longest reason an Unknown keeps after joins (chars); longer ones end with "...".
 pub const WHY_CAP: usize = 300;
 
