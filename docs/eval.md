@@ -23,9 +23,11 @@ Two levels:
 
 ## Running it
 
-From an agent, through [the MCP server](mcp.md): `gsc_constants {name, file?, frame_s?}` and
-`gsc_simulate {name, file?, args?, self?, inputs?, players?, ents?, dvars?, assume?, skip?, frame_s?,
-max_time_s?, max_steps?, seed?, runs?, watch?, notify_at?}`.
+From an agent, through [the MCP server](mcp.md): `gsc_constants {name, file?, frame_s?}`,
+`gsc_simulate {name, file?, args?, self?, inputs?, players?, ents?, dvars?, assume?, skip?, defaults?,
+frame_s?, max_time_s?, max_steps?, seed?, runs?, watch?, notify_at?}` and `gsc_sim_rank {names,
+file?}`. Through MCP, `gsc_simulate` runs in [defaults mode](#defaults-mode) unless the request
+says `"defaults": false`.
 
 From the command line, on a workspace loaded like `gruff mcp` loads it (the folders default to
 the working directory; `--game`, `--data-dir`, `--library`, `--mode`, `--hash-package` as for
@@ -36,7 +38,10 @@ gruff eval constants zm_meter::fill_meter
 gruff eval constants zm_meter::fill_meter --frame-s 0.1
 gruff eval simulate zm_meter::fill_meter --inputs '{"args": [100], "players": 2}'
 gruff eval simulate fill_meter --file zm/zm_meter.gsc --inputs @request.json
+gruff eval simulate zm_meter::fill_meter --defaults --inputs '{"players": [{"in_zone": 1}]}'
 ```
+
+On the command line the runs are strict unless `--defaults` (or `"defaults": true`) is given.
 
 ## The request
 
@@ -59,11 +64,57 @@ Every key is optional; an unknown key is an error, so a typo is never silently i
 | `watch` | More targets to trace besides the entry's locals and the `level.*` / `self.*` fields: `["level.zombie_vars.x"]`. |
 | `notify_at` | Events to send at a virtual time: `[{"at": 2.5, "target": "level", "event": "start_of_round", "args": []}]`. Targets: `level`, `self`, `players[N]`, `level.x`. |
 | `int_division` | `"truncate"` (default) or `"float"`: how `int / int` behaves, an open question for some games. |
+| `defaults` | `true`: [defaults mode](#defaults-mode), guesses instead of stops. Default `false` on the command line and in the library, `true` through MCP. |
 
 A field that was neither given nor written by the simulated code reads as **unknown** on the
 game's objects (`level`, `self`, players, entities from `ents`), never as undefined: the
 simulator must not pretend a game value is missing. Objects the simulated code creates
 (`spawnstruct()`, `[]`, `{}`) behave as in the game: a missing field is undefined.
+
+## Defaults mode
+
+Real functions read several game values nobody gave: a strict run stops at the first one and
+asks for it, then at the next. In defaults mode the run goes on and says what it guessed:
+
+- An unset field of a game object (`level`, `game`, `anim`, `world`, `self`, players,
+  entities, and the open structs under them) reads **undefined**, as most such fields are when
+  the code runs.
+- A field or index of undefined (`level.quest.stage` while `level.quest` is undefined) reads
+  undefined too. Writing a field of an undefined game path (`level.quest.total = 0`) creates
+  `level.quest` as a struct, where the game would stop on a script error.
+- A call that stops inside (a script error, an unsupported construct) is abandoned: it
+  returns `unknown (call X abandoned at file:line: reason)` and its caller goes on.
+- An unknown condition takes the false branch; an unknown loop condition leaves the loop.
+  Engine builtins without a stub still give unknown values, which reach conditions this way.
+
+Each guess is an **assumption**, deduplicated (by path, branch or call) and counted. The
+report lists them, those made in the entry function first, then values before branches,
+created structs and abandoned calls, then by count; the `hint` line names the single most
+useful input to give next. For `level.players` it names the fields the entry function reads
+on the players:
+
+```text
+simulate zm_meter::fill_meter
+outcome: limit reached: max_time_s
+virtual time: 3600 s, 216014 steps
+assumptions (change with inputs / assume / skip):
+  line 16: level.players assumed undefined (not set by the simulated code; give it in "players" to change) (x36001)
+  line 12: level.meter_scale assumed undefined (not set by the simulated code; give it in inputs to change)
+  line 18: call zm_hud::show_meter abandoned at scripts/zm/zm_hud.gsc:31: script error: reading field state of an int; it returned unknown and the caller went on (x36001)
+hint: most useful input to give next: "players": [{"in_zone": ...}, ...] (the player fields the entry reads) (the first assumption, line 16)
+```
+
+Read the assumptions before trusting a number: each one that matters to the question is
+changed with `inputs` / `players` / `dvars` (the value), `assume` (the branch) or `skip` (the
+call, with the value it returns), then the run is repeated. `assume` entries apply in defaults
+mode too.
+
+## Choosing what to simulate
+
+`gsc_sim_rank {names: [...]}` (and `gsc_eval::sim_interest` in the library) scores functions
+without running them: 4 per loop containing a wait, 3 per random call, 2 per arithmetic
+assignment (increments by one left out), 1 per comparison against a number literal. It returns
+one line per function, best first, with what it counted.
 
 ## Calls and builtins
 
@@ -135,7 +186,10 @@ monte carlo: 200 runs
 
 - No engine: entities do not move, traces and physics are unknown, nothing spawns unless the
   inputs give it. A question that depends on them needs those values as inputs.
-- No path forking: an unknown condition stops the thread unless `assume` decides it.
+- No path forking: an unknown condition stops the thread unless `assume` decides it (in
+  defaults mode: takes the false branch, an assumption).
+- Defaults mode guesses "undefined" and "false": a game value that is set in the real game
+  gives another result until it is given as input. The assumptions say which.
 - Ranges are intervals: arithmetic on them is sound but can be wide; `seed` and `runs` give
   concrete values and distributions instead.
 - Frame and scheduling: waits round up to whole frames (`frame_s`); threads run in wake time

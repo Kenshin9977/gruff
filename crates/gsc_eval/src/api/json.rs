@@ -31,6 +31,7 @@ pub const KEYS: &[&str] = &[
     "trace_repeat",
     "int_division",
     "skip",
+    "defaults",
 ];
 
 /// The objects an input path may start with.
@@ -137,6 +138,14 @@ pub fn parse(ws: &Workspace, entry: DefId, j: &J) -> Result<SimRequest, String> 
     }
     if let Some(n) = m.get("notify_at") {
         req.notify_at = notify_at(n)?;
+    }
+    if let Some(d) = m.get("defaults") {
+        let on = match d {
+            J::Bool(b) => *b,
+            J::Null => false,
+            _ => return Err("`defaults` must be true or false".to_owned()),
+        };
+        req = req.with_defaults(on);
     }
     if let Some(d) = m.get("int_division") {
         req.semantics.int_division = match d.as_str() {

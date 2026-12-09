@@ -15,8 +15,8 @@ use gsc_sema::{DefId, FileId, Workspace};
 use indexmap::IndexMap;
 
 use crate::api::{
-    Limit, MonteCarlo, Outcome, Players, Repeat, SimReport, SimRequest, Stats, TraceLine,
-    WaitingThread,
+    Assumption, AssumptionKind, Limit, MonteCarlo, Outcome, Players, Repeat, SimReport, SimRequest,
+    Stats, TraceLine, UnknownBranch, WaitingThread,
 };
 use crate::builtins::{self, BuiltinCtx, BuiltinResult};
 use crate::ir::{self, CallMode, Callee, Global, Instr};
@@ -43,6 +43,25 @@ pub struct Frame {
     /// How the caller called this frame (a `Thread`/`ChildThread` frame is the bottom of its
     /// thread).
     pub mode: ir::CallMode,
+    /// Defaults mode: where the Undefined values at these operand stack positions were read.
+    pub origins: Vec<(usize, Rc<Origin>)>,
+}
+
+/// Where an Undefined on the operand stack was read from (defaults mode): its path for
+/// messages, and its parent so that writing a field on it can create it.
+#[derive(Debug)]
+pub struct Origin {
+    /// `None`: not creatable (read by index).
+    pub parent: Option<Parent>,
+    pub name: Rc<str>,
+    pub path: String,
+}
+
+/// The parent of an [`Origin`]: an object, or an Undefined read from somewhere itself.
+#[derive(Clone, Debug)]
+pub enum Parent {
+    Obj(Value),
+    Undef(Rc<Origin>),
 }
 
 /// What a thread is doing.
@@ -137,6 +156,9 @@ struct RunCfg {
     trace_repeat: u32,
     watch: Vec<String>,
     skip: Vec<(String, Option<Value>)>,
+    defaults: bool,
+    branch: UnknownBranch,
+    entry: Option<DefId>,
 }
 
 /// Trace folding state of one (file, line, target) key.
@@ -182,6 +204,8 @@ pub struct Vm<'ws> {
     skipped: IndexMap<String, u32>,
     /// Threads other than the entry that stopped, by (file:line, reason).
     thread_stops: IndexMap<(String, String), Vec<u32>>,
+    /// Defaults mode's guesses by key.
+    assumptions: IndexMap<String, Assumption>,
 }
 
 enum Target {
@@ -222,6 +246,7 @@ impl<'ws> Vm<'ws> {
             scheduled: Vec::new(),
             skipped: IndexMap::new(),
             thread_stops: IndexMap::new(),
+            assumptions: IndexMap::new(),
         }
     }
 
@@ -306,6 +331,7 @@ impl<'ws> Vm<'ws> {
             stack: Vec::new(),
             self_obj,
             mode: CallMode::Normal,
+            origins: Vec::new(),
         });
         self.run_thread(tid);
         self.schedule_loop();
@@ -329,8 +355,12 @@ impl<'ws> Vm<'ws> {
                 .iter()
                 .map(|(w, v)| (w.to_ascii_lowercase(), v.clone()))
                 .collect(),
+            defaults: req.defaults,
+            branch: req.on_unknown_branch,
+            entry: Some(req.entry),
         };
         self.skipped.clear();
+        self.assumptions.clear();
         self.thread_stops.clear();
         self.ctx = BuiltinCtx::for_request(self.linker.ws, req);
         self.ctx.frame_s = frame_ms as f64 / 1000.0;
@@ -617,17 +647,259 @@ impl<'ws> Vm<'ws> {
     }
 
     fn pop(&mut self, tid: ThreadId) -> Value {
-        self.frame(tid).stack.pop().unwrap_or(Value::Undefined)
+        let fr = self.frame(tid);
+        let v = fr.stack.pop().unwrap_or(Value::Undefined);
+        if !fr.origins.is_empty() {
+            let n = fr.stack.len();
+            fr.origins.retain(|(p, _)| *p < n);
+        }
+        v
     }
 
     fn popn(&mut self, tid: ThreadId, n: usize) -> Vec<Value> {
-        let st = &mut self.frame(tid).stack;
-        let at = st.len().saturating_sub(n);
-        let mut v = st.split_off(at);
+        let fr = self.frame(tid);
+        let at = fr.stack.len().saturating_sub(n);
+        fr.origins.retain(|(p, _)| *p < at);
+        let mut v = fr.stack.split_off(at);
         while v.len() < n {
             v.insert(0, Value::Undefined);
         }
         v
+    }
+
+    /// Defaults mode: push an Undefined read from `origin`.
+    fn push_undef(&mut self, tid: ThreadId, origin: Option<Origin>) {
+        let fr = self.frame(tid);
+        if let Some(o) = origin {
+            fr.origins.push((fr.stack.len(), Rc::new(o)));
+        }
+        fr.stack.push(Value::Undefined);
+    }
+
+    /// Defaults mode: the origin of the operand `depth` places below the top of the stack.
+    fn origin_at(&mut self, tid: ThreadId, depth: usize) -> Option<Rc<Origin>> {
+        if !self.cfg.defaults {
+            return None;
+        }
+        let fr = self.frame(tid);
+        let pos = fr.stack.len().checked_sub(depth + 1)?;
+        let o = fr.origins.iter().rev().find(|(p, _)| *p == pos)?;
+        Some(o.1.clone())
+    }
+
+    /// Defaults mode: record (or count again) the guess `key`; `make` gives its text and fix.
+    fn assumed(
+        &mut self,
+        tid: ThreadId,
+        kind: AssumptionKind,
+        key: &str,
+        make: impl FnOnce(&Self) -> (String, String),
+    ) {
+        let in_entry = self.threads[tid.0 as usize]
+            .frames
+            .last()
+            .is_some_and(|f| Some(f.func.def) == self.cfg.entry);
+        if let Some(a) = self.assumptions.get(key) {
+            // First made in a callee, now in the entry: it ranks with the entry's, there.
+            let at = (in_entry && !a.in_entry).then(|| {
+                let (file, line) = self.here(tid);
+                self.at(file, line)
+            });
+            let a = self.assumptions.get_mut(key).expect("present");
+            a.uses += 1;
+            if let Some(at) = at {
+                a.in_entry = true;
+                a.at = at;
+            }
+            return;
+        }
+        let (file, line) = self.here(tid);
+        let (text, fix) = make(self);
+        let a = Assumption {
+            key: key.to_owned(),
+            at: self.at(file, line),
+            text,
+            fix,
+            in_entry,
+            kind,
+            uses: 1,
+        };
+        self.assumptions.insert(key.to_owned(), a);
+    }
+
+    /// `"line N"` in the entry's file, else `"<rel>:N"`.
+    fn at(&self, file: FileId, line: u32) -> String {
+        if self.cfg.entry.is_some_and(|e| e.file == file) {
+            format!("line {line}")
+        } else {
+            format!("{}:{line}", self.rel(file))
+        }
+    }
+
+    /// The path of a game object for messages: its trace path, else its label.
+    fn obj_path(&self, obj: &Value) -> String {
+        if let Some(p) = obj.object_id().and_then(|id| self.paths.get(&id)) {
+            return p.to_string();
+        }
+        obj.fields()
+            .map(|f| f.borrow().label.to_string())
+            .unwrap_or_else(|| obj.type_name().to_owned())
+    }
+
+    /// The request fragment that gives the game value at `path`.
+    fn fix_for(&self, path: &str) -> String {
+        if path == "level.players" {
+            let fields = self
+                .cfg
+                .entry
+                .and_then(|e| self.linker.cached(e))
+                .map(|f| player_fields(&f))
+                .unwrap_or_default();
+            if fields.is_empty() {
+                return "\"players\": N or [{...}, ...]".to_owned();
+            }
+            let f: Vec<String> = fields.iter().map(|f| format!("\"{f}\": ...")).collect();
+            return format!(
+                "\"players\": [{{{}}}, ...] (the player fields the entry reads)",
+                f.join(", ")
+            );
+        }
+        if let Some(rest) = path.strip_prefix("players[") {
+            if let Some((i, field)) = rest.split_once("].") {
+                return format!("\"players\": [{{\"{field}\": ...}}, ...] (entry {i})");
+            }
+        }
+        let root = path.split(['.', '[']).next().unwrap_or("");
+        if ["level", "self", "game", "anim", "world"].contains(&root) {
+            format!("\"inputs\": {{\"{path}\": ...}}")
+        } else {
+            format!("{path} as input (ents, self or players)")
+        }
+    }
+
+    /// Read field `name` of the struct or entity `obj`. Defaults mode: an unset field of an
+    /// open object reads Undefined (an assumption); the second value is then its origin.
+    fn read_field(
+        &mut self,
+        tid: ThreadId,
+        obj: &Value,
+        name: &Rc<str>,
+    ) -> (Value, Option<Origin>) {
+        let Some(f) = obj.fields() else {
+            return (Value::Undefined, None);
+        };
+        let (v, open) = {
+            let b = f.borrow();
+            (b.map.get(&**name).cloned(), b.open)
+        };
+        match v {
+            Some(v) => (v, None),
+            None if open && self.cfg.defaults => {
+                let path = format!("{}.{name}", self.obj_path(obj));
+                self.assumed(tid, AssumptionKind::Value, &path, |vm| {
+                    let to = if path.starts_with("players[") || path == "level.players" {
+                        "\"players\""
+                    } else {
+                        "inputs"
+                    };
+                    (
+                        format!(
+                            "{path} assumed undefined (not set by the simulated code; give it \
+                             in {to} to change)"
+                        ),
+                        vm.fix_for(&path),
+                    )
+                });
+                let origin = Origin {
+                    parent: Some(Parent::Obj(obj.clone())),
+                    name: name.clone(),
+                    path,
+                };
+                (Value::Undefined, Some(origin))
+            }
+            None => (f.borrow().get(name), None),
+        }
+    }
+
+    /// Defaults mode: read `.name` (or `[name]`: `index`) of an Undefined whose origin may be
+    /// known: Undefined, with an assumption; the origin of the result.
+    fn read_of_undefined(
+        &mut self,
+        tid: ThreadId,
+        origin: Option<Rc<Origin>>,
+        name: &str,
+        index: bool,
+    ) -> Option<Origin> {
+        let what = if index {
+            format!("[{name}]")
+        } else {
+            format!(".{name}")
+        };
+        let Some(o) = origin else {
+            let (file, line) = self.here(tid);
+            let at = self.at(file, line);
+            let key = format!("{at}: {what} of undefined");
+            self.assumed(tid, AssumptionKind::Value, &key, |_| {
+                (
+                    format!("{what} of undefined read as undefined (the engine would stop here)"),
+                    format!("the object read at {at} as input"),
+                )
+            });
+            return None;
+        };
+        let path = format!("{}{what}", o.path);
+        let parent_path = o.path.clone();
+        self.assumed(tid, AssumptionKind::Value, &path, |vm| {
+            (
+                format!(
+                    "{path} assumed undefined ({parent_path} is undefined; give it in inputs \
+                     to change)"
+                ),
+                vm.fix_for(&parent_path),
+            )
+        });
+        Some(Origin {
+            parent: (!index).then(|| Parent::Undef(o)),
+            name: name.into(),
+            path,
+        })
+    }
+
+    /// Defaults mode: create the open struct an Undefined with origin `o` stands for (the
+    /// code writes a field of it), in its parent; `None` when it has no open parent.
+    fn materialize(&mut self, tid: ThreadId, o: &Rc<Origin>) -> Option<Value> {
+        let parent = match o.parent.as_ref()? {
+            Parent::Obj(v) => v.clone(),
+            Parent::Undef(p) => self.materialize(tid, p)?,
+        };
+        let f = parent.fields()?.clone();
+        let existing = f.borrow().map.get(&o.name).cloned();
+        match existing {
+            Some(v @ (Value::Struct(_) | Value::Entity(..))) => return Some(v),
+            Some(Value::Undefined) | None => {}
+            Some(_) => return None,
+        }
+        if !f.borrow().open {
+            return None;
+        }
+        let s = Value::new_open(&o.path);
+        f.borrow_mut().set(o.name.clone(), s.clone());
+        self.register_path(&s, &o.path);
+        let path = o.path.clone();
+        let uses = self.assumptions.shift_remove(&path).map_or(0, |a| a.uses);
+        self.assumed(tid, AssumptionKind::Struct, &path, |vm| {
+            (
+                format!(
+                    "assumed {path} exists as a struct (the code writes fields of it; the \
+                     engine would stop on undefined)"
+                ),
+                vm.fix_for(&path),
+            )
+        });
+        if let Some(a) = self.assumptions.get_mut(&path) {
+            a.uses += uses;
+        }
+        Some(s)
     }
 
     /// File and line of the instruction `tid` is executing.
@@ -743,14 +1015,26 @@ impl<'ws> Vm<'ws> {
                 self.pop(tid);
             }
             Instr::Dup => {
-                let v = self.frame(tid).stack.last().cloned();
+                let origin = self.origin_at(tid, 0);
+                let fr = self.frame(tid);
+                let v = fr.stack.last().cloned();
+                if let Some(o) = origin {
+                    fr.origins.push((fr.stack.len(), o));
+                }
                 self.push(tid, v.unwrap_or(Value::Undefined));
             }
             Instr::Swap => {
-                let st = &mut self.frame(tid).stack;
-                let n = st.len();
+                let fr = self.frame(tid);
+                let n = fr.stack.len();
                 if n >= 2 {
-                    st.swap(n - 1, n - 2);
+                    fr.stack.swap(n - 1, n - 2);
+                    for (p, _) in fr.origins.iter_mut() {
+                        if *p == n - 1 {
+                            *p = n - 2;
+                        } else if *p == n - 2 {
+                            *p = n - 1;
+                        }
+                    }
                 }
             }
             Instr::LoadGlobal(g) => {
@@ -764,17 +1048,26 @@ impl<'ws> Vm<'ws> {
                 self.push(tid, v);
             }
             Instr::LoadField(name) => {
+                let origin = self.origin_at(tid, 0);
                 let obj = self.pop(tid);
                 match &obj {
-                    Value::Struct(f) | Value::Entity(f, _) => {
-                        let v = f.borrow().get(&name);
+                    Value::Struct(_) | Value::Entity(..) => {
+                        let (v, from) = self.read_field(tid, &obj, &name);
                         if let Some(why) = v.why() {
-                            self.unknown(why);
+                            let why = why.to_owned();
+                            self.unknown(&why);
                         }
-                        self.push(tid, v);
+                        match from {
+                            Some(o) => self.push_undef(tid, Some(o)),
+                            None => self.push(tid, v),
+                        }
                     }
                     Value::Unknown(_) => self.push(tid, obj),
                     Value::Array(_) => self.push(tid, Value::Undefined),
+                    Value::Undefined if self.cfg.defaults => {
+                        let o = self.read_of_undefined(tid, origin, &name, false);
+                        self.push_undef(tid, o);
+                    }
                     other => self.stop(
                         tid,
                         format!(
@@ -785,13 +1078,24 @@ impl<'ws> Vm<'ws> {
                 }
             }
             Instr::StoreField(name) => {
+                let origin = self.origin_at(tid, 1);
                 let v = self.pop(tid);
-                let obj = self.pop(tid);
+                let mut obj = self.pop(tid);
+                if let (Value::Undefined, Some(o)) = (&obj, origin) {
+                    if let Some(s) = self.materialize(tid, &o) {
+                        obj = s;
+                    }
+                }
                 self.store_field(tid, &obj, name, v);
             }
             Instr::LoadIndex => {
+                let origin = self.origin_at(tid, 1);
                 let key = self.pop(tid);
                 let obj = self.pop(tid);
+                if self.cfg.defaults && matches!(obj, Value::Undefined) && !key.is_unknown() {
+                    let o = self.read_of_undefined(tid, origin, &value::display(&key), true);
+                    return self.push_undef(tid, o);
+                }
                 self.load_index(tid, obj, key);
             }
             Instr::StoreIndex => {
@@ -843,7 +1147,13 @@ impl<'ws> Vm<'ws> {
                 let b = match value::truth(&c) {
                     Truth::True => Some(true),
                     Truth::False => Some(false),
-                    Truth::Unknown => self.branch_unknown(tid, &c),
+                    Truth::Unknown => {
+                        let fr = &self.threads[tid.0 as usize].frames;
+                        let leaves = fr
+                            .last()
+                            .is_some_and(|f| loop_exit(&f.func.code, f.pc.saturating_sub(1)));
+                        self.branch_unknown(tid, &c, leaves)
+                    }
                 };
                 if b == Some(on) {
                     self.frame(tid).pc = t as usize;
@@ -853,7 +1163,9 @@ impl<'ws> Vm<'ws> {
                 let v = self.pop(tid);
                 let b = match &v {
                     Value::Undefined => Some(false),
-                    Value::Unknown(_) => self.branch_unknown(tid, &v),
+                    // Defaults mode: an unknown value is most likely a defined one.
+                    Value::Unknown(_) if self.cfg.defaults => Some(true),
+                    Value::Unknown(_) => self.branch_unknown(tid, &v, false),
                     _ => Some(true),
                 };
                 if b == Some(true) {
@@ -1028,8 +1340,10 @@ impl<'ws> Vm<'ws> {
         }
     }
 
-    /// The truth to use for an Unknown condition: `req.assume`, else the thread stops.
-    fn branch_unknown(&mut self, tid: ThreadId, c: &Value) -> Option<bool> {
+    /// The truth to use for an Unknown condition: `req.assume`, else per
+    /// `on_unknown_branch`: the thread stops, or the false branch is taken (an assumption;
+    /// `leaves`: that exits a loop).
+    fn branch_unknown(&mut self, tid: ThreadId, c: &Value, leaves: bool) -> Option<bool> {
         let (file, line) = self.here(tid);
         let key = format!("{}:{line}", self.rel(file));
         let why = abstract_why(c, "condition");
@@ -1040,6 +1354,21 @@ impl<'ws> Vm<'ws> {
             return Some(b);
         }
         self.unknown(&why);
+        if self.cfg.branch == UnknownBranch::TakeFalse {
+            self.assumed(tid, AssumptionKind::Branch, &key, |_| {
+                let exit = if leaves { " (left the loop)" } else { "" };
+                let fix =
+                    given_by(&why).unwrap_or_else(|| format!("\"assume\": {{\"{key}\": true}}"));
+                (
+                    format!(
+                        "condition unknown ({why}), took the false branch{exit}; use assume \
+                         to change"
+                    ),
+                    fix,
+                )
+            });
+            return Some(false);
+        }
         self.stop(tid, format!("condition unknown because {why}"));
         None
     }
@@ -1229,6 +1558,9 @@ impl<'ws> Vm<'ws> {
 
     fn stop(&mut self, tid: ThreadId, reason: String) {
         let (file, line) = self.here(tid);
+        if self.cfg.defaults && self.threads[tid.0 as usize].frames.len() > 1 {
+            return self.abandon(tid, reason, file, line);
+        }
         // Stopped inside a call of the entry function: say which one, it may be skippable.
         let frames = &self.threads[tid.0 as usize].frames;
         if tid.0 == 0 && frames.len() > 1 {
@@ -1248,6 +1580,26 @@ impl<'ws> Vm<'ws> {
                 .push(tid.0);
         }
         self.end_thread(tid, ThreadState::Stopped { reason, file, line });
+    }
+
+    /// Defaults mode: the innermost call of `tid` stopped at `file:line`; drop its frame and
+    /// give its caller Unknown, with an assumption.
+    fn abandon(&mut self, tid: ThreadId, reason: String, file: FileId, line: u32) {
+        let Some(fr) = self.th(tid).frames.pop() else {
+            return;
+        };
+        let callee = self.linker.ws.def(fr.func.def).qualified();
+        let stopped_at = format!("{}:{line}", self.rel(file));
+        let why = format!("call {callee} abandoned at {stopped_at}: {reason}");
+        let key = format!("call {callee} at {stopped_at}");
+        self.assumed(tid, AssumptionKind::Call, &key, |_| {
+            (
+                format!("{why}; it returned unknown and the caller went on"),
+                format!("\"skip\": {{\"{callee}\": <value it returns>}} (or [\"{callee}\"])"),
+            )
+        });
+        self.unknown(&why);
+        self.push(tid, Value::unknown(why));
     }
 
     fn do_return(&mut self, tid: ThreadId, v: Value) {
@@ -1397,6 +1749,7 @@ impl<'ws> Vm<'ws> {
             stack: Vec::new(),
             self_obj,
             mode,
+            origins: Vec::new(),
         };
         match mode {
             CallMode::Normal => {
@@ -1465,8 +1818,13 @@ impl<'ws> Vm<'ws> {
                 .and_then(|i| s.chars().nth(i))
                 .map_or(Value::Undefined, |c| Value::Str(c.to_string().into())),
             (Value::Vector(v), Value::Int(i)) if (0..3).contains(i) => Value::Float(v[*i as usize]),
-            (Value::Struct(f) | Value::Entity(f, _), Value::Str(s)) => {
-                f.borrow().get(&s.to_ascii_lowercase())
+            (Value::Struct(_) | Value::Entity(..), Value::Str(s)) => {
+                let name: Rc<str> = s.to_ascii_lowercase().into();
+                let (v, from) = self.read_field(tid, &obj, &name);
+                if from.is_some() {
+                    return self.push_undef(tid, from);
+                }
+                v
             }
             (_, k) if k.is_abstract() => Value::unknown(format!("index is {}", value::display(k))),
             _ => {
@@ -1731,8 +2089,95 @@ impl<'ws> Vm<'ws> {
             unknowns,
             notes,
             monte_carlo: None,
+            assumptions: self.ranked_assumptions(),
         }
     }
+
+    /// The assumptions, most influential first: made in the entry function, inputs before
+    /// branches before calls, then by uses.
+    fn ranked_assumptions(&mut self) -> Vec<Assumption> {
+        let mut v: Vec<Assumption> = self.assumptions.drain(..).map(|(_, a)| a).collect();
+        v.sort_by_key(|a| (Reverse(a.in_entry), a.kind, Reverse(a.uses)));
+        v
+    }
+}
+
+/// The JumpIfFalse / JumpIfTrue at `pc` leaves a loop when its false branch is taken: a
+/// `while`/`for` test (jumps forward past a backward `Jump`) or a `do`-`while` test (jumps
+/// back when true).
+fn loop_exit(code: &[Instr], pc: usize) -> bool {
+    match code.get(pc) {
+        Some(Instr::JumpIfFalse(t)) => {
+            let t = *t as usize;
+            t > pc && matches!(code.get(t - 1), Some(Instr::Jump(b)) if (*b as usize) <= pc)
+        }
+        Some(Instr::JumpIfTrue(t)) => (*t as usize) <= pc,
+        _ => false,
+    }
+}
+
+/// The request key that supplies an unknown reason's value, when it names one.
+fn given_by(why: &str) -> Option<String> {
+    if why.contains("players not given") {
+        return Some("\"players\": N or [{...}, ...]".to_owned());
+    }
+    let at = why.find("\"): dvar not given")?;
+    let name = why[..at].rsplit('"').next()?;
+    Some(format!("\"dvars\": {{\"{name}\": ...}}"))
+}
+
+/// The fields the function reads on the elements of `level.players` / `getplayers()` (in a
+/// `foreach` or by index), in code order: what a `players` input should give.
+pub fn player_fields(f: &ir::Function) -> Vec<Rc<str>> {
+    let code = &f.code;
+    let lists = |i: usize, arrays: &[u16]| match &code[i] {
+        Instr::LoadField(n) => {
+            &**n == "players" && i > 0 && matches!(code[i - 1], Instr::LoadGlobal(Global::Level))
+        }
+        Instr::Call {
+            target: Callee::Named { name, .. },
+            argc: 0,
+            ..
+        } => name.eq_ignore_ascii_case("getplayers"),
+        Instr::LoadLocal(s) => arrays.contains(s),
+        _ => false,
+    };
+    let mut arrays: Vec<u16> = Vec::new();
+    for i in 0..code.len() {
+        let store = match (code.get(i + 1), code.get(i + 2)) {
+            (Some(Instr::StoreLocal(s)), _) | (Some(Instr::Dup), Some(Instr::StoreLocal(s))) => *s,
+            _ => continue,
+        };
+        if lists(i, &arrays) && !arrays.contains(&store) {
+            arrays.push(store);
+        }
+    }
+    // `arr[k]` (foreach: `arr[keys[i]]`) stored in a local: an element.
+    let mut elems: Vec<u16> = Vec::new();
+    for (i, ins) in code.iter().enumerate() {
+        let Instr::LoadLocal(a) = ins else { continue };
+        if !arrays.contains(a) {
+            continue;
+        }
+        for len in [2, 4] {
+            if let (Some(Instr::LoadIndex), Some(Instr::StoreLocal(v))) =
+                (code.get(i + len), code.get(i + len + 1))
+            {
+                if !elems.contains(v) {
+                    elems.push(*v);
+                }
+            }
+        }
+    }
+    let mut out: Vec<Rc<str>> = Vec::new();
+    for w in code.windows(2) {
+        if let [Instr::LoadLocal(v), Instr::LoadField(n)] = w {
+            if elems.contains(v) && !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+    }
+    out
 }
 
 /// `req` with its objects (self, args, inputs, players, ents) copied deeply, sharing kept, so

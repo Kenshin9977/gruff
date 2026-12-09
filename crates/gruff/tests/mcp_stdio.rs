@@ -135,6 +135,7 @@ fn stdio_session() {
         "gsc_hash",
         "gsc_constants",
         "gsc_simulate",
+        "gsc_sim_rank",
     ] {
         assert!(names.contains(&n), "{n} in {names:?}");
     }

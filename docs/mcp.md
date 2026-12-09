@@ -46,7 +46,8 @@ anything but GSC semantics on values, so they stay read-only:
 | Tool | Arguments | Answer |
 |---|---|---|
 | `gsc_constants` | `name`, `file`, `frame_s` | Constant propagation over one function: each assignment's value when the code alone decides it, `varies (in loop at line N)`, or `unknown (why)`; loop timing from known waits. |
-| `gsc_simulate` | `name`, `file`, `args`, `self`, `inputs`, `players`, `ents`, `dvars`, `assume`, `skip`, `frame_s`, `max_time_s`, `max_steps`, `seed`, `runs`, `watch`, `notify_at` | Runs the function on a virtual clock (threads, waits, notify/waittill/endon): outcome, virtual time, folded trace of writes, final locals, `level.*` writes, the unknowns that reached the result, threads left waiting, Monte Carlo min/median/max with `runs`. Under about 4 KB. |
+| `gsc_simulate` | `name`, `file`, `args`, `self`, `inputs`, `players`, `ents`, `dvars`, `assume`, `skip`, `defaults`, `frame_s`, `max_time_s`, `max_steps`, `seed`, `runs`, `watch`, `notify_at` | Runs the function on a virtual clock (threads, waits, notify/waittill/endon): outcome, virtual time, folded trace of writes, final locals, `level.*` writes, the assumptions of defaults mode (on unless `defaults: false`) with the most useful input to give next, the unknowns that reached the result, threads left waiting, Monte Carlo min/median/max with `runs`. Under about 4 KB. |
+| `gsc_sim_rank` | `names`, `file` | Ranks functions by how much they are worth simulating (loops with waits, random calls, arithmetic assignments, numeric comparisons), best first, one line each. |
 
 With `[[registry]]` in gruff.toml ([Callback registries](configuration.md#callback-registries)),
 `gsc_callers`, `gsc_callees` and `gsc_definition` (at a position) also follow a call by literal

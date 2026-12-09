@@ -1,4 +1,5 @@
-//! `gsc_constants` and `gsc_simulate`: the partial evaluator (`gsc_eval`) as tools.
+//! `gsc_constants`, `gsc_simulate` and `gsc_sim_rank`: the partial evaluator (`gsc_eval`) as
+//! tools.
 
 use gsc_eval::link::function_candidates;
 use gsc_eval::{find_function, SimRequest};
@@ -15,16 +16,28 @@ use gsc_simulate when the answer needs the code to run (loops, calls, threads)."
 
 pub const SIMULATE_DESCRIPTION: &str = "Run one GSC function outside the game, on a virtual clock \
 (waits advance it; frame 0.05 s by default), with its calls, threads, notify/waittill/endon, \
-and report: how it ended (returned value, stopped, limit, threads still waiting), the virtual \
-time, the writes to its locals and to level./self. fields (loops folded as `xN (first .. \
-last)`), and the unknowns. Use it for numeric questions (\"how long does this take\", \"what does \
-this return with 3 players\") instead of doing the arithmetic by reading. There is no engine: \
-what the game would provide (dvars, entities, players, level fields set elsewhere, engine \
-builtins) is either given as input or is `unknown (why)`, and the report says which unknown \
-reached the result. A branch on an unknown condition stops the run at file:line; give the \
-missing value as input or pass `assume` {\"file:line\": true|false} to continue (no path \
-forking). Random builtins give ranges (randomint(10) = 0 .. 9) unless `seed` is set; `runs` > \
-1 repeats with seeds and reports min/median/max.";
+and report: how it ended (returned value, limit, threads still waiting), the virtual time, the \
+writes to its locals and to level./self. fields (loops folded as `xN (first .. last)`: \
+`t=0..49.9 line 10379: level.x x500 (0.1 .. 50)` means 50 was reached at 49.9 s), and the \
+unknowns. Use it for numeric questions (\"how long does this take\", \"what does this return with \
+3 players\") instead of doing the arithmetic by reading. There is no engine: what the game \
+would provide (players, dvars, entities, level fields set elsewhere) is given as input or \
+guessed. Defaults mode is on: a game field nobody set reads as undefined, an unknown condition \
+takes the false branch, a call that fails inside is abandoned (returns unknown) and the caller \
+goes on; the run does not stop for them. Each guess is listed under `assumptions`, most \
+influential first, and the `hint` line names the single most useful input to give next. Read \
+the assumptions before trusting a number: when one matters to the question, override it with \
+`inputs`/`players`/`dvars` (the value), `assume` {\"file:line\": true} (the branch) or `skip` \
+{\"ns::f\": value} (the call), and run again. Usually give `players` with the fields the code \
+reads on them. Pass `defaults: false` for strict runs that stop at the first unknown. Random \
+builtins give ranges (randomint(10) = 0 .. 9) unless `seed` is set; `runs` > 1 repeats with \
+seeds and reports min/median/max. To choose among several candidate functions first, use \
+gsc_sim_rank.";
+
+pub const SIM_RANK_DESCRIPTION: &str = "Rank functions by how much they are worth simulating with \
+gsc_simulate, without running them: a cheap static score from loops containing a wait, random \
+calls, arithmetic assignments and comparisons against numbers. Returns one line per function, \
+best first: score, name, file:line, and what was counted.";
 
 /// The properties of both tools; `sim`: those of gsc_simulate too.
 pub fn eval_props(sim: bool) -> Value {
@@ -59,6 +72,8 @@ pub fn eval_props(sim: bool) -> Value {
         "assume": { "type": "object",
                     "description": "Branch conditions to take as true/false where the value is unknown, by \"file:line\" as the report prints it (a bare line number means the function's file): `{\"scripts/zm/x.gsc:120\": true}`.",
                     "additionalProperties": { "type": "boolean" } },
+        "defaults": { "type": "boolean",
+                      "description": "Defaults mode, on unless false: unset game fields read undefined, unknown conditions take the false branch, failing calls are abandoned; each guess is listed under `assumptions`. false: stop at the first unknown instead." },
         "frame_s": { "type": "number", "exclusiveMinimum": 0, "description": "Server frame length in seconds (default 0.05)." },
         "skip": { "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "object" }],
                   "description": "Calls not to run, by `name` or `ns::name` (script functions or builtins): a list (each call gives `unknown (skipped call ...)`) or an object of the values they return (`{\"zm_round::is_special_round\": 0}`). For side calls (UI, sound, dialogue) and predicates that stop the run on game state the question does not need; the report names the call when a run stops inside one." },
@@ -123,16 +138,80 @@ pub fn constants(ws: &Workspace, args: &Value) -> Result<String, String> {
 
 pub fn simulate(ws: &Workspace, args: &Value) -> Result<String, String> {
     let (def, note) = entry(ws, args)?;
-    let req: Map<String, Value> = args
+    let mut req: Map<String, Value> = args
         .as_object()
         .into_iter()
         .flatten()
         .filter(|(k, _)| !matches!(k.as_str(), "name" | "file"))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    // Defaults mode unless the caller turns it off.
+    req.entry("defaults".to_owned())
+        .or_insert(Value::Bool(true));
     let req = SimRequest::from_json(ws, def, &Value::Object(req))?;
     let mut out = gsc_eval::simulate(ws, &req).to_text_in(ws);
     out.extend(note);
+    Ok(out)
+}
+
+/// The properties of gsc_sim_rank.
+pub fn rank_props() -> Value {
+    json!({
+        "names": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 50,
+                   "description": "The candidate functions: `name` or `ns::name`." },
+        "file": { "type": "string",
+                  "description": "When several files define a name: the file path or its end." },
+    })
+}
+
+/// gsc_sim_rank: each named function's [`gsc_eval::sim_interest`], best first.
+pub fn sim_rank(ws: &Workspace, args: &Value) -> Result<String, String> {
+    let names: Vec<&str> = args
+        .get("names")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::trim).collect())
+        .unwrap_or_default();
+    let names: Vec<&str> = names.into_iter().filter(|n| !n.is_empty()).collect();
+    if names.is_empty() {
+        return Err("`names` must list at least one function".to_owned());
+    }
+    let file = args.get("file").and_then(Value::as_str);
+    let mut rows: Vec<(u32, String)> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for n in names.iter().take(50) {
+        match find_function(ws, n, file) {
+            Ok(def) => {
+                let i = gsc_eval::sim_interest(ws, def);
+                let d = ws.def(def);
+                let data = ws.file(def.file);
+                let text = data.text();
+                let o = usize::from(d.range.start()).min(text.len());
+                let line = text[..o].matches('\n').count() + 1;
+                rows.push((
+                    i.score,
+                    format!(
+                        "{:>3}  {} ({}:{line}): {}",
+                        i.score,
+                        d.qualified(),
+                        data.meta.rel,
+                        i.reason()
+                    ),
+                ));
+            }
+            Err(e) => missing.push(format!("  {n}: {e}")),
+        }
+    }
+    rows.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let mut out = String::from("score  function (file:line): what was counted\n");
+    for (_, r) in rows {
+        out.push_str(&r);
+        out.push('\n');
+    }
+    if !missing.is_empty() {
+        out.push_str("not found:\n");
+        out.push_str(&missing.join("\n"));
+        out.push('\n');
+    }
     Ok(out)
 }
 
@@ -151,6 +230,11 @@ mod tests {
                 "#namespace a;\nfunction f( n )\n{\n    x = 2;\n    return n + x;\n}\n",
             ),
             ("scripts/b.gsc", "#namespace b;\nfunction f()\n{\n}\n"),
+            (
+                "scripts/c.gsc",
+                "#namespace c;\nfunction g()\n{\n    if ( level.on )\n    {\n        return 1;\n    }\n    return 2;\n}\n\
+                 function h()\n{\n    t = 0;\n    while ( t < 5 )\n    {\n        t += 0.5;\n        wait 0.1;\n    }\n    return t;\n}\n",
+            ),
         ] {
             ws.add_file(root, std::path::Path::new("fixture").join(rel), rel, text);
         }
@@ -205,5 +289,38 @@ mod tests {
         assert!(t.starts_with("simulate a::f\n"), "{t}");
         let e = simulate(&ws, &json!({ "name": "a::f", "players": "lots" })).unwrap_err();
         assert!(e.contains("players"), "{e}");
+    }
+
+    #[test]
+    fn simulate_is_in_defaults_mode_unless_told_otherwise() {
+        let ws = ws();
+        let t = simulate(&ws, &json!({ "name": "c::g" })).unwrap();
+        assert!(t.contains("outcome: returned 2"), "{t}");
+        assert!(
+            t.contains("line 4: level.on assumed undefined") && t.contains("\"level.on\""),
+            "{t}"
+        );
+        let t = simulate(&ws, &json!({ "name": "c::g", "defaults": false })).unwrap();
+        assert!(t.contains("outcome: stopped at scripts/c.gsc:4"), "{t}");
+        let t = simulate(&ws, &json!({ "name": "c::g", "inputs": { "level.on": 1 } })).unwrap();
+        assert!(
+            t.contains("outcome: returned 1") && !t.contains("assum"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn sim_rank_sorts_by_score() {
+        let ws = ws();
+        let t = sim_rank(&ws, &json!({ "names": ["c::g", "c::h", "nope"] })).unwrap();
+        let lines: Vec<&str> = t.lines().collect();
+        assert!(
+            lines[1].contains("c::h (scripts/c.gsc:10): 1 loop with wait"),
+            "{t}"
+        );
+        assert!(lines[2].contains("c::g (scripts/c.gsc:2)"), "{t}");
+        assert!(t.contains("not found:\n  nope:"), "{t}");
+        assert!(sim_rank(&ws, &json!({ "names": [] })).is_err());
+        assert!(rank_props().get("names").is_some());
     }
 }

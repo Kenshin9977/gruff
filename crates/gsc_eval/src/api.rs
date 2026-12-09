@@ -40,9 +40,12 @@ pub struct Inputs {
 /// What the VM does when a branch condition is Unknown and no `assume` entry covers it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UnknownBranch {
-    /// Stop the thread, reporting the line and the reason (v1: the only policy).
+    /// Stop the thread, reporting the line and the reason.
     #[default]
     Stop,
+    /// Take the false branch (leave a loop) and record an [`Assumption`]: the policy of
+    /// defaults mode (`SimRequest::defaults`).
+    TakeFalse,
 }
 
 /// `notify_at`: an event the request fires at a virtual time.
@@ -100,9 +103,27 @@ pub struct SimRequest {
     /// does nothing. For side calls (UI, sound, dialogue) that would stop the run on game state
     /// the question does not need, and predicates whose answer is known (`is_special_round`).
     pub skip: Vec<(String, Option<Value>)>,
+    /// Defaults mode: an unset field of a game object reads Undefined, a field of Undefined
+    /// reads Undefined, a field written on an undefined game path creates the struct, a call
+    /// stopping inside returns Unknown and its caller goes on, and (with
+    /// `on_unknown_branch: TakeFalse`) an unknown condition takes the false branch. Each such
+    /// guess is an [`Assumption`] in the report. Set both with [`SimRequest::with_defaults`].
+    pub defaults: bool,
 }
 
 impl SimRequest {
+    /// This request in defaults mode (`defaults` and `on_unknown_branch: TakeFalse`), or back
+    /// to strict stops.
+    pub fn with_defaults(mut self, on: bool) -> SimRequest {
+        self.defaults = on;
+        self.on_unknown_branch = if on {
+            UnknownBranch::TakeFalse
+        } else {
+            UnknownBranch::Stop
+        };
+        self
+    }
+
     /// A request for `entry` with every default.
     pub fn new(entry: DefId) -> SimRequest {
         SimRequest {
@@ -125,6 +146,7 @@ impl SimRequest {
             semantics: Semantics::default(),
             trace_repeat: 3,
             skip: Vec::new(),
+            defaults: false,
         }
     }
 
@@ -246,6 +268,37 @@ pub struct MonteCarlo {
     pub outcomes: Vec<(String, u32)>,
 }
 
+/// What defaults mode guessed instead of stopping (see `SimRequest::defaults`), deduplicated
+/// by `key` and counted.
+#[derive(Clone, Debug)]
+pub struct Assumption {
+    /// The dedup key: a path (`level.directed_mode`), `"file:line"` of a branch, or the call.
+    pub key: String,
+    /// Where it was first made: `"line N"` in the entry's file, else `"<rel>:N"`.
+    pub at: String,
+    /// What was assumed (`level.directed_mode assumed undefined (...)`).
+    pub text: String,
+    /// The request fragment that replaces the guess: `"inputs": {"level.x": ...}`.
+    pub fix: String,
+    /// Made while running the entry function itself (not a callee): ranks first.
+    pub in_entry: bool,
+    pub kind: AssumptionKind,
+    pub uses: u32,
+}
+
+/// What an [`Assumption`] guessed; also its rank (inputs first) after `in_entry`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AssumptionKind {
+    /// A game value read as undefined: give it as input.
+    Value,
+    /// An unknown condition took the false branch: `assume` (or the input behind it).
+    Branch,
+    /// An undefined game value whose fields the code writes, created as a struct.
+    Struct,
+    /// A call stopped inside and was abandoned: `skip`.
+    Call,
+}
+
 /// The result of [`crate::simulate`].
 #[derive(Clone, Debug)]
 pub struct SimReport {
@@ -267,6 +320,8 @@ pub struct SimReport {
     pub notes: Vec<String>,
     /// `Some` when `runs > 1`.
     pub monte_carlo: Option<MonteCarlo>,
+    /// Defaults mode: the guesses made, most influential first.
+    pub assumptions: Vec<Assumption>,
 }
 
 impl SimReport {
@@ -287,6 +342,7 @@ impl SimReport {
             unknowns: Vec::new(),
             notes: Vec::new(),
             monte_carlo: None,
+            assumptions: Vec::new(),
         }
     }
 

@@ -9,7 +9,9 @@ use gsc_sema::{Callee, DefId, DefKind, EventClass, EventName, FileId, How};
 use serde_json::{json, Value};
 
 use crate::catalogue::Raw;
-use crate::eval::{eval_props, CONSTANTS_DESCRIPTION, SIMULATE_DESCRIPTION};
+use crate::eval::{
+    eval_props, rank_props, CONSTANTS_DESCRIPTION, SIMULATE_DESCRIPTION, SIM_RANK_DESCRIPTION,
+};
 use crate::world::{Config, World};
 
 /// Most items a page may hold.
@@ -173,6 +175,12 @@ pub fn list() -> Value {
             SIMULATE_DESCRIPTION,
             schema(eval_props(true), &["name"]),
         ),
+        tool(
+            "gsc_sim_rank",
+            "Rank functions to simulate",
+            SIM_RANK_DESCRIPTION,
+            schema(rank_props(), &["names"]),
+        ),
     ])
 }
 
@@ -296,6 +304,7 @@ impl Tools {
             "gsc_hash",
             "gsc_constants",
             "gsc_simulate",
+            "gsc_sim_rank",
         ];
         if !known.contains(&name) {
             return None;
@@ -315,6 +324,7 @@ impl Tools {
             "gsc_builtin" => self.builtin(args),
             "gsc_constants" => self.constants(args),
             "gsc_simulate" => self.simulate(args),
+            "gsc_sim_rank" => self.sim_rank(args),
             _ => self.hash(args),
         };
         Some(match r {
@@ -1142,6 +1152,10 @@ impl Tools {
 
     fn simulate(&mut self, args: &Value) -> Result<String, String> {
         crate::eval::simulate(&self.world()?.ws, args)
+    }
+
+    fn sim_rank(&mut self, args: &Value) -> Result<String, String> {
+        crate::eval::sim_rank(&self.world()?.ws, args)
     }
 
     /// Every name the workspace and the catalogue know, for reverse lookups.

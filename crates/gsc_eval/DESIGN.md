@@ -120,7 +120,10 @@ the parser if available else Unsupported.
   threads 512. Hitting a limit ends the run with that reason.
 - Unknown branches: when a JumpIf* condition is Unknown, default policy `Stop`: the thread stops, and the report
   says "stopped at line L: condition unknown because <why>". The request can give `assume` entries keyed by
-  "file:line" -> true/false to continue. (No path forking in v1.)
+  "file:line" -> true/false to continue. (No path forking in v1.) Defaults mode (`"defaults": true`,
+  the MCP default) guesses instead of stopping: unset game fields read undefined, an unknown condition
+  takes the false branch, a callee that stops is abandoned (Unknown to its caller); each guess is an
+  assumption in the report, with the most useful input to give next. See docs/eval.md.
 - Trace: every write to a watched variable (all locals of the entry function, all `level.*`/`self.*` fields)
   is recorded as (time, thread, line, target, value), deduplicated for loops: after N (default 3) identical-line
   writes, it records only the first, last and count ("line 10379: total += ... x400 (0.1 .. 50)").

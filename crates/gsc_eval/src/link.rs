@@ -54,6 +54,11 @@ impl<'ws> Linker<'ws> {
         }
     }
 
+    /// The lowered function `def` when it was already lowered.
+    pub fn cached(&self, def: DefId) -> Option<Rc<ir::Function>> {
+        self.cache.get(&def).cloned()
+    }
+
     /// Registers an already lowered function under its `def` (tests, embedders): later
     /// [`Linker::function`] calls return it instead of lowering.
     pub fn insert(&mut self, f: ir::Function) -> Rc<ir::Function> {

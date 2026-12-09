@@ -13,6 +13,8 @@ pub const TEXT_BUDGET: usize = 4000;
 const VALUE_CHARS: usize = 120;
 /// Most lines of the lists other than the trace.
 const LIST_LINES: usize = 20;
+/// Most assumptions listed (defaults mode).
+const ASSUMPTION_LINES: usize = 10;
 
 /// A number without trailing zeros (`0.05`, `12`, `3.333`).
 pub fn num(x: f64) -> String {
@@ -111,13 +113,14 @@ fn strip_count(u: &str) -> &str {
     }
 }
 
-fn trace_line(t: &TraceLine, files: Option<&dyn Fn(&TraceLine) -> String>) -> String {
+fn trace_line(t: &TraceLine, files: Option<&dyn Fn(&TraceLine) -> String>, max: usize) -> String {
+    let short = |v: &Value| cut(&display(v), max);
     let mut s = String::new();
     if t.thread != 0 {
         let _ = write!(s, "[thread {}] ", t.thread);
     }
-    let at = match files {
-        Some(f) => format!("{}:{}", f(t), t.line),
+    let at = match files.map(|f| f(t)).filter(|f| !f.is_empty()) {
+        Some(f) => format!("{f}:{}", t.line),
         None => format!("line {}", t.line),
     };
     match &t.repeat {
@@ -271,6 +274,33 @@ pub fn sim_text(r: &SimReport, ws: Option<&Workspace>) -> String {
             reached.push(i.clone());
         }
     }
+    if !r.assumptions.is_empty() {
+        let _ = writeln!(tail, "assumptions (change with inputs / assume / skip):");
+        // The entry function's in full, then a few of the callees', shorter.
+        let entry = r.assumptions.iter().filter(|a| a.in_entry).count();
+        let shown = entry.max(ASSUMPTION_LINES / 2 + entry.min(ASSUMPTION_LINES / 2));
+        let shown = shown.min(ASSUMPTION_LINES).min(r.assumptions.len());
+        for a in &r.assumptions[..shown] {
+            let uses = if a.uses > 1 {
+                format!(" (x{})", a.uses)
+            } else {
+                String::new()
+            };
+            let text = cut(&a.text, if a.in_entry { 200 } else { 110 });
+            let _ = writeln!(tail, "  {}: {text}{uses}", a.at);
+        }
+        if r.assumptions.len() > shown {
+            let _ = writeln!(tail, "  … {} more", r.assumptions.len() - shown);
+        }
+        // The single most useful input next, unless the run stopped on something else.
+        if !matches!(r.outcome, Outcome::Stopped { .. }) || hint.is_none() {
+            let top = &r.assumptions[0];
+            hint = Some(format!(
+                "hint: most useful input to give next: {} (the first assumption, {})",
+                top.fix, top.at
+            ));
+        }
+    }
     list(&mut tail, "unknowns that influenced the result", &reached);
     list(
         &mut tail,
@@ -299,15 +329,23 @@ pub fn sim_text(r: &SimReport, ws: Option<&Workspace>) -> String {
     }
 
     // The trace takes what the budget leaves (at least a few lines).
-    let name_files = ws.filter(|_| {
-        let first = r.trace.first().map(|t| t.file);
-        r.trace.iter().any(|t| Some(t.file) != first)
-    });
-    let file_of =
-        |t: &TraceLine| name_files.map_or_else(String::new, |ws| ws.file(t.file).meta.rel.clone());
+    // Lines in the first line's file (the entry's, as a rule) say `line N`; others name theirs.
+    let first = r.trace.first().map(|t| t.file);
+    let name_files = ws.filter(|_| r.trace.iter().any(|t| Some(t.file) != first));
+    let file_of = |t: &TraceLine| match name_files {
+        Some(ws) if Some(t.file) != first => ws.file(t.file).meta.rel.clone(),
+        _ => String::new(),
+    };
     let files: Option<&dyn Fn(&TraceLine) -> String> = name_files.map(|_| &file_of as _);
-    let lines: Vec<String> = r.trace.iter().map(|t| trace_line(t, files)).collect();
     let budget = TEXT_BUDGET.saturating_sub(head.len() + tail.len()).max(600);
+    let mut lines: Vec<String> = Vec::new();
+    // Shorter values first when the trace does not fit: fewer lines are left out.
+    for max in [VALUE_CHARS, 40] {
+        lines = r.trace.iter().map(|t| trace_line(t, files, max)).collect();
+        if lines.iter().map(|l| l.len() + 3).sum::<usize>() <= budget {
+            break;
+        }
+    }
     let trace = fit_trace(&lines, budget);
 
     let mut out = head;

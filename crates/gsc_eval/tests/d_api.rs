@@ -353,7 +353,8 @@ fn trace_lines_name_threads_and_files_when_several() {
         },
     ];
     let t = r.to_text_in(&ws);
-    assert!(t.contains("t=0 scripts/a.gsc:3: x = 1"), "{t}");
+    // Lines in the first line's file (the entry's) keep `line N`; the others name their file.
+    assert!(t.contains("t=0 line 3: x = 1"), "{t}");
     assert!(
         t.contains("[thread 1] t=0.5 scripts/b.gsc:7: level.y = 2"),
         "{t}"

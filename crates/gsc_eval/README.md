@@ -69,6 +69,12 @@ the contracts between modules.
 - **Requests (D).** `SimRequest::from_json` turns `"self": "players[N]"` into that player (the
   `players` input becomes a `List` of the same objects). `assume` keys are normalised to
   `"<rel>:<line>"` (a bare line is in the entry's file).
+- **Defaults mode (C).** `SimRequest::defaults` (set with `with_defaults`, which also sets
+  `on_unknown_branch: TakeFalse`): an unset field of an open object reads Undefined, a field
+  or index of Undefined reads Undefined, `StoreField` on an Undefined read from an open path
+  creates an open struct there (`Frame::origins` tracks where such Undefined values came
+  from), `stop` inside a callee frame abandons that frame and gives the caller Unknown. Each
+  guess goes to `SimReport::assumptions` (deduplicated by key, counted, ranked).
 - **Reports (C fills, D renders).** `SimReport`/`ConstReport` field meanings are documented in
   `api.rs`; file labels are `FileMeta::rel`; `assume` keys are `"<rel>:<line>"`.
 

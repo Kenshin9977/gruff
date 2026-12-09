@@ -35,6 +35,11 @@ pub enum Command {
         /// The request as JSON (`{"args": [3], "players": 4, "dvars": {...}}`), or `@file`.
         #[arg(long)]
         inputs: Option<String>,
+        /// Defaults mode (`"defaults": true`): unset game fields read undefined, unknown
+        /// conditions take the false branch, calls that stop inside are abandoned; the report
+        /// lists each such assumption.
+        #[arg(long)]
+        defaults: bool,
     },
 }
 
@@ -124,9 +129,24 @@ fn run_inner(args: &Args) -> Result<ExitCode, String> {
                 gsc_eval::constants_with_frame(&ws, def, *frame_s).to_text()
             );
         }
-        Command::Simulate { target, inputs } => {
+        Command::Simulate {
+            target,
+            inputs,
+            defaults,
+        } => {
             // Parse the request before loading: a typo fails fast.
-            let j = request(inputs.as_deref())?;
+            let mut j = request(inputs.as_deref())?;
+            if *defaults {
+                if j.is_null() {
+                    j = serde_json::json!({});
+                }
+                match j.as_object_mut() {
+                    Some(m) => {
+                        m.insert("defaults".to_owned(), serde_json::Value::Bool(true));
+                    }
+                    None => return Err("--inputs must be a JSON object".to_owned()),
+                }
+            }
             let ws = workspace(target);
             let def = gsc_eval::find_function(&ws, &target.name, target.file.as_deref())?;
             let req = gsc_eval::SimRequest::from_json(&ws, def, &j)?;
