@@ -437,6 +437,35 @@ impl Value {
     }
 }
 
+/// Longest reason an Unknown keeps after joins (chars); longer ones end with "...".
+pub const WHY_CAP: usize = 300;
+
+fn cap_why(s: String) -> String {
+    if s.chars().count() <= WHY_CAP {
+        return s;
+    }
+    let mut t: String = s.chars().take(WHY_CAP - 3).collect();
+    t.push_str("...");
+    t
+}
+
+/// The reasons of two unknowns joined with "; " (no repeats, capped at [`WHY_CAP`]).
+pub fn join_why(a: &str, b: &str) -> String {
+    if a == b || b.is_empty() || a.contains(b) {
+        return cap_why(a.to_owned());
+    }
+    if a.is_empty() || b.contains(a) {
+        return cap_why(b.to_owned());
+    }
+    cap_why(format!("{a}; {b}"))
+}
+
+/// What the engine would stop the thread on (`"a" + undefined`, `1 / 0`...): an Unknown whose
+/// reason starts with "script error: ".
+pub fn script_error(msg: impl fmt::Display) -> Value {
+    Value::unknown(format!("script error: {msg}"))
+}
+
 /// `a op b` with the default [`Semantics`].
 pub fn binary(op: BinOp, a: &Value, b: &Value) -> Value {
     binary_in(Semantics::default(), op, a, b)
@@ -445,66 +474,743 @@ pub fn binary(op: BinOp, a: &Value, b: &Value) -> Value {
 /// `a op b`: engine semantics on concrete values, interval arithmetic on ranges, Unknown (reasons
 /// joined) when either side is Unknown. See DESIGN.md for each rule.
 pub fn binary_in(sem: Semantics, op: BinOp, a: &Value, b: &Value) -> Value {
-    // Task A: implement.
-    let _ = (sem, a, b);
-    Value::unknown(format!("operator {} not implemented yet", op.symbol()))
+    if matches!(op, BinOp::And | BinOp::Or) {
+        return logical(op, a, b);
+    }
+    match (a, b) {
+        (Value::Unknown(x), Value::Unknown(y)) => return Value::unknown(join_why(&x.why, &y.why)),
+        (Value::Unknown(x), _) | (_, Value::Unknown(x)) => return Value::Unknown(x.clone()),
+        _ => {}
+    }
+    match op {
+        BinOp::Eq => return tri(equals(a, b), || undecided(op, a, b)),
+        BinOp::Ne => return tri(not(equals(a, b)), || undecided(op, a, b)),
+        BinOp::StrictEq => return tri(strict_equals(a, b), || undecided(op, a, b)),
+        BinOp::StrictNe => return tri(not(strict_equals(a, b)), || undecided(op, a, b)),
+        _ => {}
+    }
+    if matches!(a, Value::Range { .. }) || matches!(b, Value::Range { .. }) {
+        return range_binary(sem, op, a, b);
+    }
+    match op {
+        BinOp::Add => add(a, b),
+        BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => arith(sem, op, a, b),
+        BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => match (a, b) {
+            (Value::Int(x), Value::Int(y)) => Value::Int(int_bits(op, *x, *y)),
+            _ => mismatch(op, a, b),
+        },
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => match (a.as_f64(), b.as_f64()) {
+            (Some(x), Some(y)) => Value::bool(compare(op, x, y)),
+            _ => mismatch(op, a, b),
+        },
+        BinOp::Eq | BinOp::Ne | BinOp::StrictEq | BinOp::StrictNe | BinOp::And | BinOp::Or => {
+            unreachable!("handled above")
+        }
+    }
+}
+
+fn mismatch(op: BinOp, a: &Value, b: &Value) -> Value {
+    script_error(format_args!(
+        "{} {} {}",
+        a.type_name(),
+        op.symbol(),
+        b.type_name()
+    ))
+}
+
+fn undecided(op: BinOp, a: &Value, b: &Value) -> String {
+    format!(
+        "{} {} {} is not decided",
+        display(a),
+        op.symbol(),
+        display(b)
+    )
+}
+
+fn tri(t: Truth, why: impl FnOnce() -> String) -> Value {
+    match t {
+        Truth::True => Value::Int(1),
+        Truth::False => Value::Int(0),
+        Truth::Unknown => Value::unknown(cap_why(why())),
+    }
+}
+
+fn not(t: Truth) -> Truth {
+    match t {
+        Truth::True => Truth::False,
+        Truth::False => Truth::True,
+        Truth::Unknown => Truth::Unknown,
+    }
+}
+
+/// `&&` / `||` on values (constant folding; the VM short-circuits with jumps).
+fn logical(op: BinOp, a: &Value, b: &Value) -> Value {
+    let (ta, tb) = (truth(a), truth(b));
+    let r = match (op, ta, tb) {
+        (BinOp::And, Truth::False, _) | (BinOp::And, _, Truth::False) => Truth::False,
+        (BinOp::And, Truth::True, Truth::True) => Truth::True,
+        (BinOp::Or, Truth::True, _) | (BinOp::Or, _, Truth::True) => Truth::True,
+        (BinOp::Or, Truth::False, Truth::False) => Truth::False,
+        _ => Truth::Unknown,
+    };
+    tri(r, || {
+        let wa = (ta == Truth::Unknown).then(|| truth_why(a));
+        let wb = (tb == Truth::Unknown).then(|| truth_why(b));
+        match (wa, wb) {
+            (Some(x), Some(y)) => join_why(&x, &y),
+            (Some(x), None) | (None, Some(x)) => x,
+            (None, None) => undecided(op, a, b),
+        }
+    })
+}
+
+/// Why the truth of `v` is not known.
+fn truth_why(v: &Value) -> String {
+    match v {
+        Value::Unknown(u) => u.why.clone(),
+        other => format!("the truth of {} is not decided", display(other)),
+    }
+}
+
+/// An interval view of a number: Int and Float are points.
+fn interval(v: &Value) -> Option<(f64, f64, bool)> {
+    match v {
+        Value::Int(i) => Some((*i as f64, *i as f64, true)),
+        Value::Float(f) => Some((*f, *f, false)),
+        Value::Range { lo, hi, int } => Some((*lo, *hi, *int)),
+        _ => None,
+    }
+}
+
+/// A range, collapsed to a number when it is a single point.
+pub fn range(lo: f64, hi: f64, int: bool) -> Value {
+    let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+    if lo == hi {
+        return if int {
+            Value::Int(lo as i64)
+        } else {
+            Value::Float(lo)
+        };
+    }
+    Value::Range { lo, hi, int }
+}
+
+/// `==` on values that are not Unknown.
+fn equals(a: &Value, b: &Value) -> Truth {
+    use Value as V;
+    match (a, b) {
+        (V::Undefined, V::Undefined) => Truth::True,
+        (V::Int(x), V::Int(y)) => Truth::from_bool(x == y),
+        (V::Int(_) | V::Float(_) | V::Range { .. }, V::Int(_) | V::Float(_) | V::Range { .. }) => {
+            let (Some((alo, ahi, aint)), Some((blo, bhi, bint))) = (interval(a), interval(b))
+            else {
+                return Truth::False;
+            };
+            if alo == ahi && blo == bhi {
+                return Truth::from_bool(alo == blo);
+            }
+            let non_integral_point =
+                |lo: f64, hi: f64| lo == hi && lo.fract() != 0.0 && lo.is_finite();
+            if ahi < blo
+                || bhi < alo
+                || (aint && non_integral_point(blo, bhi))
+                || (bint && non_integral_point(alo, ahi))
+            {
+                return Truth::False;
+            }
+            Truth::Unknown
+        }
+        (V::Str(x) | V::IStr(x), V::Str(y) | V::IStr(y)) => Truth::from_bool(x == y),
+        (V::Hash(x), V::Hash(y)) => Truth::from_bool(x == y),
+        (V::Hash(_), V::Str(_) | V::IStr(_)) | (V::Str(_) | V::IStr(_), V::Hash(_)) => {
+            Truth::Unknown
+        }
+        (V::Vector(x), V::Vector(y)) => Truth::from_bool(x == y),
+        (V::Func(x), V::Func(y)) => Truth::from_bool(x == y),
+        (
+            V::Array(_) | V::Struct(_) | V::Entity(..),
+            V::Array(_) | V::Struct(_) | V::Entity(..),
+        ) => Truth::from_bool(a.object_id() == b.object_id()),
+        _ => Truth::False,
+    }
+}
+
+/// `===`: same type, then `==`. An int range is an int, a float range a float.
+fn strict_equals(a: &Value, b: &Value) -> Truth {
+    let kind = |v: &Value| match v {
+        Value::Range { int: true, .. } => "int",
+        Value::Range { int: false, .. } => "float",
+        Value::Struct(_) | Value::Entity(..) => "object",
+        other => other.type_name(),
+    };
+    if kind(a) != kind(b) {
+        return Truth::False;
+    }
+    equals(a, b)
+}
+
+fn compare(op: BinOp, x: f64, y: f64) -> bool {
+    match op {
+        BinOp::Lt => x < y,
+        BinOp::Le => x <= y,
+        BinOp::Gt => x > y,
+        _ => x >= y,
+    }
+}
+
+fn int_bits(op: BinOp, x: i64, y: i64) -> i64 {
+    match op {
+        BinOp::BitAnd => x & y,
+        BinOp::BitOr => x | y,
+        BinOp::BitXor => x ^ y,
+        BinOp::Shl => {
+            if (0..64).contains(&y) {
+                x.wrapping_shl(y as u32)
+            } else {
+                0
+            }
+        }
+        _ => {
+            if (0..64).contains(&y) {
+                x >> y
+            } else if x < 0 {
+                -1
+            } else {
+                0
+            }
+        }
+    }
+}
+
+/// The text a value concatenates as, `None` when the engine refuses it.
+fn concat_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Str(s) | Value::IStr(s) => Some(s.to_string()),
+        Value::Int(i) => Some(i.to_string()),
+        Value::Float(f) => Some(format_float(*f)),
+        Value::Vector([x, y, z]) => Some(format!(
+            "({}, {}, {})",
+            format_float(*x),
+            format_float(*y),
+            format_float(*z)
+        )),
+        _ => None,
+    }
+}
+
+fn add(a: &Value, b: &Value) -> Value {
+    use Value as V;
+    match (a, b) {
+        (V::Str(_) | V::IStr(_), _) | (_, V::Str(_) | V::IStr(_)) => {
+            match (concat_text(a), concat_text(b)) {
+                (Some(x), Some(y)) => Value::Str(format!("{x}{y}").into()),
+                _ => mismatch(BinOp::Add, a, b),
+            }
+        }
+        _ => arith(Semantics::default(), BinOp::Add, a, b),
+    }
+}
+
+fn arith(sem: Semantics, op: BinOp, a: &Value, b: &Value) -> Value {
+    use Value as V;
+    match (a, b) {
+        (V::Int(x), V::Int(y)) => int_arith(sem, op, *x, *y),
+        (V::Int(_) | V::Float(_), V::Int(_) | V::Float(_)) => {
+            let (x, y) = (a.as_f64().unwrap_or(0.0), b.as_f64().unwrap_or(0.0));
+            float_arith(op, x, y)
+        }
+        (V::Vector(x), V::Vector(y)) => match op {
+            BinOp::Add => V::Vector([x[0] + y[0], x[1] + y[1], x[2] + y[2]]),
+            BinOp::Sub => V::Vector([x[0] - y[0], x[1] - y[1], x[2] - y[2]]),
+            BinOp::Mul => V::Vector([x[0] * y[0], x[1] * y[1], x[2] * y[2]]),
+            _ => mismatch(op, a, b),
+        },
+        (V::Vector(v), V::Int(_) | V::Float(_)) if matches!(op, BinOp::Mul | BinOp::Div) => {
+            let s = b.as_f64().unwrap_or(0.0);
+            if op == BinOp::Div && s == 0.0 {
+                return script_error("division by zero");
+            }
+            let f = |c: f64| if op == BinOp::Mul { c * s } else { c / s };
+            V::Vector([f(v[0]), f(v[1]), f(v[2])])
+        }
+        (V::Int(_) | V::Float(_), V::Vector(v)) if op == BinOp::Mul => {
+            let s = a.as_f64().unwrap_or(0.0);
+            V::Vector([v[0] * s, v[1] * s, v[2] * s])
+        }
+        _ => mismatch(op, a, b),
+    }
+}
+
+fn int_arith(sem: Semantics, op: BinOp, x: i64, y: i64) -> Value {
+    match op {
+        BinOp::Add => Value::Int(x.wrapping_add(y)),
+        BinOp::Sub => Value::Int(x.wrapping_sub(y)),
+        BinOp::Mul => Value::Int(x.wrapping_mul(y)),
+        BinOp::Div if y == 0 => script_error("division by zero"),
+        BinOp::Div => match sem.int_division {
+            IntDivision::Truncate => Value::Int(x.wrapping_div(y)),
+            IntDivision::Float => Value::Float(x as f64 / y as f64),
+        },
+        BinOp::Mod if y == 0 => script_error("modulo by zero"),
+        _ => Value::Int(x.wrapping_rem(y)),
+    }
+}
+
+fn float_arith(op: BinOp, x: f64, y: f64) -> Value {
+    match op {
+        BinOp::Add => Value::Float(x + y),
+        BinOp::Sub => Value::Float(x - y),
+        BinOp::Mul => Value::Float(x * y),
+        BinOp::Div if y == 0.0 => script_error("division by zero"),
+        BinOp::Div => Value::Float(x / y),
+        BinOp::Mod if y == 0.0 => script_error("modulo by zero"),
+        _ => Value::Float(x % y),
+    }
+}
+
+/// Interval arithmetic: one side at least is a Range, neither is Unknown.
+fn range_binary(sem: Semantics, op: BinOp, a: &Value, b: &Value) -> Value {
+    let (Some((alo, ahi, aint)), Some((blo, bhi, bint))) = (interval(a), interval(b)) else {
+        return match (op, a, b) {
+            (BinOp::Add, Value::Str(_) | Value::IStr(_), _)
+            | (BinOp::Add, _, Value::Str(_) | Value::IStr(_)) => Value::unknown(format!(
+                "text of {}",
+                display(if a.is_abstract() { a } else { b })
+            )),
+            (BinOp::Mul | BinOp::Div, Value::Vector(_), _) | (BinOp::Mul, _, Value::Vector(_)) => {
+                Value::unknown(format!(
+                    "vector scaled by {}",
+                    display(if a.is_abstract() { a } else { b })
+                ))
+            }
+            _ => mismatch(op, a, b),
+        };
+    };
+    let corners = |f: &dyn Fn(f64, f64) -> f64| {
+        let c = [f(alo, blo), f(alo, bhi), f(ahi, blo), f(ahi, bhi)];
+        let lo = c.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = c.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (lo, hi)
+    };
+    let both_int = aint && bint;
+    match op {
+        BinOp::Add => range(alo + blo, ahi + bhi, both_int),
+        BinOp::Sub => range(alo - bhi, ahi - blo, both_int),
+        BinOp::Mul => {
+            let (lo, hi) = corners(&|x, y| x * y);
+            range(lo, hi, both_int)
+        }
+        BinOp::Div => {
+            if blo <= 0.0 && bhi >= 0.0 {
+                return if blo == 0.0 && bhi == 0.0 {
+                    script_error("division by zero")
+                } else {
+                    Value::unknown(format!("division by {}, which may be 0", display(b)))
+                };
+            }
+            let (lo, hi) = corners(&|x, y| x / y);
+            if both_int && sem.int_division == IntDivision::Truncate {
+                range(lo.trunc(), hi.trunc(), true)
+            } else {
+                range(lo, hi, false)
+            }
+        }
+        BinOp::Mod => match b {
+            Value::Int(m) if *m != 0 && aint => {
+                let m = m.unsigned_abs() as f64 - 1.0;
+                let (lo, hi) = if alo >= 0.0 && ahi <= m {
+                    (alo, ahi)
+                } else if alo >= 0.0 {
+                    (0.0, ahi.min(m))
+                } else if ahi <= 0.0 {
+                    (alo.max(-m), 0.0)
+                } else {
+                    (alo.max(-m), ahi.min(m))
+                };
+                range(lo, hi, true)
+            }
+            _ => Value::unknown(format!("{} % {}", display(a), display(b))),
+        },
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            let all = [(alo, blo), (alo, bhi), (ahi, blo), (ahi, bhi)];
+            if all.iter().all(|&(x, y)| compare(op, x, y)) {
+                Value::Int(1)
+            } else if all.iter().all(|&(x, y)| !compare(op, x, y)) {
+                Value::Int(0)
+            } else {
+                Value::unknown(undecided(op, a, b))
+            }
+        }
+        _ => Value::unknown(format!("{} {} {}", display(a), op.symbol(), display(b))),
+    }
 }
 
 /// `op v`.
 pub fn unary(op: UnOp, v: &Value) -> Value {
-    // Task A: implement.
-    let _ = v;
-    Value::unknown(format!("unary operator {op:?} not implemented yet"))
+    if let Value::Unknown(u) = v {
+        return Value::Unknown(u.clone());
+    }
+    match op {
+        UnOp::Not => tri(not(truth(v)), || truth_why(v)),
+        UnOp::BitNot => match v {
+            Value::Int(i) => Value::Int(!i),
+            Value::Range { .. } => Value::unknown(format!("~{}", display(v))),
+            _ => script_error(format_args!("~ on {}", v.type_name())),
+        },
+        UnOp::Neg => match v {
+            Value::Int(i) => Value::Int(i.wrapping_neg()),
+            Value::Float(f) => Value::Float(-f),
+            Value::Vector([x, y, z]) => Value::Vector([-x, -y, -z]),
+            Value::Range { lo, hi, int } => range(-hi, -lo, *int),
+            _ => script_error(format_args!("- on {}", v.type_name())),
+        },
+        UnOp::Plus => match v {
+            Value::Int(_) | Value::Float(_) | Value::Vector(_) | Value::Range { .. } => v.clone(),
+            _ => script_error(format_args!("+ on {}", v.type_name())),
+        },
+    }
 }
 
 /// Truthiness: 0, 0.0, undefined, "" are false; everything else true. Range: decided when it
 /// excludes 0 (or is exactly 0); Unknown: Unknown.
 pub fn truth(v: &Value) -> Truth {
-    // Task A: implement fully (strings, ranges...).
     match v {
         Value::Undefined => Truth::False,
         Value::Int(i) => Truth::from_bool(*i != 0),
-        _ => Truth::Unknown,
+        Value::Float(f) => Truth::from_bool(*f != 0.0),
+        Value::Str(s) | Value::IStr(s) => Truth::from_bool(!s.is_empty()),
+        Value::Hash(h) => Truth::from_bool(*h != 0),
+        Value::Vector(_)
+        | Value::Array(_)
+        | Value::Struct(_)
+        | Value::Entity(..)
+        | Value::Func(_) => Truth::True,
+        Value::Range { lo, hi, .. } => {
+            if *lo == 0.0 && *hi == 0.0 {
+                Truth::False
+            } else if *lo > 0.0 || *hi < 0.0 {
+                Truth::True
+            } else {
+                Truth::Unknown
+            }
+        }
+        Value::Unknown(_) => Truth::Unknown,
     }
+}
+
+/// A float as the engine turns it into text (string concatenation): C's `%g`, 6 significant
+/// digits, no trailing zeros (`1.0` -> "1", `0.1` -> "0.1", `1234567.0` -> "1.23457e+06").
+pub fn format_float(f: f64) -> String {
+    if !f.is_finite() {
+        return if f.is_nan() {
+            "nan"
+        } else if f > 0.0 {
+            "inf"
+        } else {
+            "-inf"
+        }
+        .to_owned();
+    }
+    if f == 0.0 {
+        return "0".to_owned();
+    }
+    let sci = format!("{f:.5e}");
+    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    if !(-4..6).contains(&exp) {
+        let sign = if exp < 0 { '-' } else { '+' };
+        return format!("{}e{sign}{:02}", trim_zeros(mant), exp.abs());
+    }
+    let decimals = (5 - exp).max(0) as usize;
+    trim_zeros(&format!("{f:.decimals$}")).to_owned()
+}
+
+fn trim_zeros(s: &str) -> &str {
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        s
+    }
+}
+
+/// A float for traces: up to 6 decimals, no trailing zeros, no exponent for ordinary sizes.
+fn display_float(f: f64) -> String {
+    if !f.is_finite() || (f != 0.0 && (f.abs() < 1e-4 || f.abs() >= 1e15)) {
+        return format_float(f);
+    }
+    let s = format!("{f:.6}");
+    let t = trim_zeros(&s);
+    if t == "-0" {
+        "0".to_owned()
+    } else {
+        t.to_owned()
+    }
+}
+
+const SHOW_ENTRIES: usize = 5;
+const SHOW_STR: usize = 80;
+
+fn quote(s: &str) -> String {
+    let q = format!("{s:?}");
+    if q.chars().count() <= SHOW_STR {
+        return q;
+    }
+    let t: String = q.chars().take(SHOW_STR - 4).collect();
+    format!("{t}...\"")
+}
+
+/// `display` one level deep: containers inside containers are summarised.
+fn display_inner(v: &Value) -> String {
+    match v {
+        Value::Array(a) => match a.try_borrow() {
+            Ok(a) if a.is_empty() => "[]".to_owned(),
+            Ok(a) => format!("[...{}]", a.len()),
+            Err(_) => "[...]".to_owned(),
+        },
+        Value::Struct(_) => "{...}".to_owned(),
+        Value::Entity(_, k) => format!("<{}>", k.name()),
+        other => display(other),
+    }
+}
+
+fn display_key(k: &Key) -> String {
+    match k {
+        Key::Int(i) => i.to_string(),
+        Key::Str(s) => quote(s),
+        Key::Hash(h) => format!("#{h:x}"),
+    }
+}
+
+fn display_fields(f: &Fields) -> String {
+    let mut parts: Vec<String> = f
+        .map
+        .iter()
+        .take(SHOW_ENTRIES)
+        .map(|(k, v)| format!("{k}: {}", display_inner(v)))
+        .collect();
+    if f.map.len() > SHOW_ENTRIES {
+        parts.push(format!("... {} fields", f.map.len()));
+    }
+    format!("{{{}}}", parts.join(", "))
 }
 
 /// A short rendering for traces and reports: numbers like the engine prints them (floats without
 /// trailing zeros), strings quoted, vectors `(x, y, z)`, arrays/structs summarised (size, first
 /// entries, no recursion into cycles), ranges `0 .. 9`, unknowns `unknown (why)`.
 pub fn display(v: &Value) -> String {
-    // Task A: implement fully.
     match v {
         Value::Undefined => "undefined".to_owned(),
         Value::Int(i) => i.to_string(),
-        Value::Float(f) => f.to_string(),
-        Value::Str(s) => format!("{s:?}"),
+        Value::Float(f) => display_float(*f),
+        Value::Str(s) => quote(s),
+        Value::IStr(s) => format!("&{}", quote(s)),
+        Value::Hash(h) => format!("#{h:x}"),
+        Value::Vector([x, y, z]) => format!(
+            "({}, {}, {})",
+            display_float(*x),
+            display_float(*y),
+            display_float(*z)
+        ),
+        Value::Array(a) => {
+            let Ok(a) = a.try_borrow() else {
+                return "[...]".to_owned();
+            };
+            let seq = a
+                .entries
+                .keys()
+                .enumerate()
+                .all(|(i, k)| *k == Key::Int(i as i64));
+            let mut parts: Vec<String> = a
+                .entries
+                .iter()
+                .take(SHOW_ENTRIES)
+                .map(|(k, v)| {
+                    if seq {
+                        display_inner(v)
+                    } else {
+                        format!("{}: {}", display_key(k), display_inner(v))
+                    }
+                })
+                .collect();
+            if a.len() > SHOW_ENTRIES {
+                parts.push(format!("... {} entries", a.len()));
+            }
+            format!("[{}]", parts.join(", "))
+        }
+        Value::Struct(f) => match f.try_borrow() {
+            Ok(f) => display_fields(&f),
+            Err(_) => "{...}".to_owned(),
+        },
+        Value::Entity(f, k) => match f.try_borrow() {
+            Ok(f) if f.map.is_empty() => format!("<{} {}>", k.name(), f.label),
+            Ok(f) => format!("<{} {} {}>", k.name(), f.label, display_fields(&f)),
+            Err(_) => format!("<{}>", k.name()),
+        },
+        Value::Func(r) => format!("&{}", r.name()),
+        Value::Range { lo, hi, int } => {
+            if *int {
+                format!("{} .. {}", *lo as i64, *hi as i64)
+            } else {
+                format!("{} .. {}", display_float(*lo), display_float(*hi))
+            }
+        }
         Value::Unknown(u) => format!("unknown ({})", u.why),
-        other => format!("<{}>", other.type_name()),
     }
 }
 
+fn json_f64(j: &serde_json::Value) -> Option<f64> {
+    j.as_f64()
+}
+
 /// A JSON input as a value: numbers (integral -> Int, else Float), strings, `true/false` (Int
-/// 1/0), `null` (Undefined), arrays (GSC arrays), objects (closed structs; an object
-/// `{"vector": [x, y, z]}` may be read as a vector: task A decides and documents it).
+/// 1/0), `null` (Undefined), arrays (GSC arrays), objects (closed structs, lower-case fields).
+/// Objects with a single tag key read back what [`to_json`] writes: `{"vector": [x, y, z]}`,
+/// `{"range": [lo, hi], "int": true}`, `{"unknown": why}`, `{"istring": s}`.
 pub fn from_json(j: &serde_json::Value) -> Value {
-    // Task A: implement.
+    use serde_json::Value as J;
     match j {
-        serde_json::Value::Null => Value::Undefined,
-        serde_json::Value::Bool(b) => Value::bool(*b),
-        serde_json::Value::Number(n) => match n.as_i64() {
+        J::Null => Value::Undefined,
+        J::Bool(b) => Value::bool(*b),
+        J::Number(n) => match n.as_i64() {
             Some(i) => Value::Int(i),
             None => Value::Float(n.as_f64().unwrap_or(0.0)),
         },
-        serde_json::Value::String(s) => Value::str(s),
-        _ => Value::unknown("JSON arrays and objects not implemented yet"),
+        J::String(s) => Value::str(s),
+        J::Array(items) => Value::Array(Rc::new(RefCell::new(GscArray::from_values(
+            items.iter().map(from_json),
+        )))),
+        J::Object(m) => {
+            if let Some(v) = tagged_json(m) {
+                return v;
+            }
+            let mut f = Fields::closed("input");
+            for (k, v) in m {
+                f.set(k.to_lowercase().into(), from_json(v));
+            }
+            Value::Struct(Rc::new(RefCell::new(f)))
+        }
     }
 }
+
+fn tagged_json(m: &serde_json::Map<String, serde_json::Value>) -> Option<Value> {
+    if let Some(serde_json::Value::Array(c)) = m.get("vector") {
+        if m.len() == 1 && c.len() == 3 {
+            let c: Vec<f64> = c.iter().filter_map(json_f64).collect();
+            if c.len() == 3 {
+                return Some(Value::Vector([c[0], c[1], c[2]]));
+            }
+        }
+    }
+    if let Some(serde_json::Value::Array(r)) = m.get("range") {
+        let int = m.get("int").and_then(|i| i.as_bool()).unwrap_or(false);
+        let extra = m.len() - 1 - usize::from(m.contains_key("int"));
+        if extra == 0 && r.len() == 2 {
+            if let (Some(lo), Some(hi)) = (json_f64(&r[0]), json_f64(&r[1])) {
+                return Some(range(lo, hi, int));
+            }
+        }
+    }
+    if m.len() == 1 {
+        if let Some(serde_json::Value::String(s)) = m.get("unknown") {
+            return Some(Value::unknown(s.clone()));
+        }
+        if let Some(serde_json::Value::String(s)) = m.get("istring") {
+            return Some(Value::IStr(s.as_str().into()));
+        }
+    }
+    None
+}
+
+/// Deepest nesting [`to_json`] renders; deeper containers become their [`display`].
+const JSON_DEPTH: usize = 8;
 
 /// A value as JSON (for MCP output): the inverse of [`from_json`] where possible; abstract values
 /// become `{"range": [lo, hi]}` / `{"unknown": why}`.
 pub fn to_json(v: &Value) -> serde_json::Value {
-    // Task A: implement.
-    serde_json::Value::String(display(v))
+    to_json_at(v, &mut Vec::new())
+}
+
+fn to_json_at(v: &Value, seen: &mut Vec<usize>) -> serde_json::Value {
+    use serde_json::{json, Value as J};
+    if let Some(id) = v.object_id() {
+        if seen.contains(&id) || seen.len() >= JSON_DEPTH {
+            return J::String(display(v));
+        }
+        seen.push(id);
+        let out = container_json(v, seen);
+        seen.pop();
+        return out;
+    }
+    match v {
+        Value::Undefined => J::Null,
+        Value::Int(i) => json!(i),
+        Value::Float(f) => serde_json::Number::from_f64(*f).map_or(J::Null, J::Number),
+        Value::Str(s) => J::String(s.to_string()),
+        Value::IStr(s) => json!({ "istring": s.as_ref() }),
+        Value::Hash(h) => json!({ "hash": format!("#{h:x}") }),
+        Value::Vector(c) => json!({ "vector": c }),
+        Value::Func(r) => json!({ "function": r.name() }),
+        Value::Range { lo, hi, int } if *int => json!({ "range": [lo, hi], "int": true }),
+        Value::Range { lo, hi, .. } => json!({ "range": [lo, hi] }),
+        Value::Unknown(u) => json!({ "unknown": u.why }),
+        _ => J::String(display(v)),
+    }
+}
+
+fn container_json(v: &Value, seen: &mut Vec<usize>) -> serde_json::Value {
+    use serde_json::Value as J;
+    let fields_json = |f: &Fields, seen: &mut Vec<usize>| {
+        J::Object(
+            f.map
+                .iter()
+                .map(|(k, v)| (k.to_string(), to_json_at(v, seen)))
+                .collect(),
+        )
+    };
+    match v {
+        Value::Array(a) => {
+            let Ok(a) = a.try_borrow() else {
+                return J::String(display(v));
+            };
+            let seq = a
+                .entries
+                .keys()
+                .enumerate()
+                .all(|(i, k)| *k == Key::Int(i as i64));
+            if seq {
+                J::Array(a.entries.values().map(|x| to_json_at(x, seen)).collect())
+            } else {
+                J::Object(
+                    a.entries
+                        .iter()
+                        .map(|(k, x)| {
+                            let k = match k {
+                                Key::Int(i) => i.to_string(),
+                                Key::Str(s) => s.to_string(),
+                                Key::Hash(h) => format!("#{h:x}"),
+                            };
+                            (k, to_json_at(x, seen))
+                        })
+                        .collect(),
+                )
+            }
+        }
+        Value::Struct(f) => match f.try_borrow() {
+            Ok(f) => fields_json(&f, seen),
+            Err(_) => J::String(display(v)),
+        },
+        Value::Entity(f, kind) => match f.try_borrow() {
+            Ok(f) => {
+                let mut o = fields_json(&f, seen);
+                if let J::Object(m) = &mut o {
+                    m.insert("$entity".to_owned(), J::String(kind.name().to_owned()));
+                }
+                o
+            }
+            Err(_) => J::String(display(v)),
+        },
+        _ => J::String(display(v)),
+    }
 }
 
 impl fmt::Debug for Value {

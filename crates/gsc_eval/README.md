@@ -40,7 +40,9 @@ the contracts between modules.
   (or `binary` for the default semantics), `unary`, `truth`. Unknown is contagious and carries a
   reason; a missing field reads Undefined on closed objects and Unknown on open ones
   (`Fields::get`). Object identity for events and `==` is `Value::object_id`. `Debug` never
-  recurses into containers.
+  recurses into containers. What the engine would stop the thread on (`"a" + undefined`,
+  `1 / 0`, `"a" < "b"`, `~1.5`) comes back as an Unknown whose reason starts with
+  `"script error: "` (`value::script_error`): the VM may turn it into a `Stopped` outcome.
 - **Linking (D provides, C uses).** `Linker::function(def)` lowers once and caches (errors too).
   `Linker::resolve_call(from_def, ns, name)` returns a script `DefId` or `None`; on `None` the VM
   calls `builtins::call_builtin`, and on `NotABuiltin` pushes
@@ -56,5 +58,14 @@ the contracts between modules.
 
 - Argument evaluation order (left to right here; the engine may evaluate right to left).
 - `int / int`: truncation by default, `Semantics::int_division` switches it; report it when it
-  mattered.
+  mattered. Not settled by the sources (checked 2026-12-09): the IW5 docs
+  (`gsc/variables.html`, `gsc/math_operators.html`) list `/` and `%` without saying what
+  `5 / 2` gives, and gscvm's `docs/opcodes.md` marks `OP_Divide`/`OP_Modulus` "implemented"
+  with no semantics note.
+- Equality: gscvm's opcodes notes say `==` compares int and float numerically and
+  string/istring/hash by their text, and `===` requires the same type; implemented so. A hash
+  against a string is Unknown here (the hash has no text).
+- Floats as text (`"" + 0.1`): C `%g` assumed (6 significant digits, `1.0` -> "1",
+  `1234567.0` -> "1.23457e+06"); not confirmed by a source. `value::format_float`.
+- Ints are kept as i64 with wrapping arithmetic; the engine's are 32-bit in older titles.
 - Array iteration order (`foreach`, `getarraykeys`): insertion order here; check the research.
