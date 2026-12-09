@@ -1,0 +1,13 @@
+---
+source: crates/gsc_eval/tests/consts.rs
+expression: r.to_text()
+---
+constants of fixture::f (scripts/fixture.gsc)
+line: target = value
+3: step = 0.1
+4: total = 0
+7: k = 5
+8: total = varies (in loop at line 5)
+9: level.score = varies (in loop at line 5)
+loop timing:
+- while loop at line 5: one pass lasts 0.1 s (`wait step` = 0.1 s at line 10 (step = 0.1 at line 3)), so 10 passes per second. Values changed in this loop (lines 8, 9) change per pass: per second = per-pass change x 10.

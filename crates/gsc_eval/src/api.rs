@@ -343,22 +343,59 @@ pub struct ConstReport {
     pub notes: Vec<String>,
 }
 
+/// Size budget of [`ConstReport::to_text`] (bytes).
+pub const CONST_TEXT_BUDGET: usize = 3000;
+
+fn clip(t: String, n: usize) -> String {
+    if t.chars().count() <= n {
+        t
+    } else {
+        format!("{}...", t.chars().take(n - 3).collect::<String>())
+    }
+}
+
 impl ConstReport {
-    /// A compact, line-numbered rendering for an LLM.
+    /// A compact, line-numbered rendering for an LLM, under [`CONST_TEXT_BUDGET`] bytes: the
+    /// assignments (cut first when too long), then loop timing and notes.
     pub fn to_text(&self) -> String {
-        // Task A: implement the full rendering.
+        let mut tail = String::new();
+        if !self.loops.is_empty() {
+            tail.push_str("loop timing:\n");
+            for l in &self.loops {
+                let _ = writeln!(tail, "- {}", clip(l.text.clone(), 600));
+            }
+        }
+        for n in self.notes.iter().take(8) {
+            let _ = writeln!(tail, "note: {}", clip(n.clone(), 200));
+        }
         let mut s = format!("constants of {} ({})\n", self.function, self.file);
-        for l in &self.lines {
+        if self.lines.is_empty() {
+            s.push_str("no assignments\n");
+        } else {
+            s.push_str("line: target = value\n");
+        }
+        let budget = CONST_TEXT_BUDGET.saturating_sub(s.len() + tail.len() + 60);
+        for (i, l) in self.lines.iter().enumerate() {
             let v = match &l.value {
                 ConstValue::Known(v) => display(v),
                 ConstValue::Varies { loop_line } => format!("varies (in loop at line {loop_line})"),
                 ConstValue::Unknown(why) => format!("unknown ({why})"),
             };
-            let _ = writeln!(s, "line {}: {} = {v}", l.line, l.target);
+            let row = format!("{}: {} = {}\n", l.line, l.target, clip(v, 160));
+            if s.len() + row.len() > budget {
+                let rest = &self.lines[i..];
+                let _ = writeln!(
+                    s,
+                    "... {} more assignments (lines {}..{})",
+                    rest.len(),
+                    rest[0].line,
+                    rest[rest.len() - 1].line
+                );
+                break;
+            }
+            s.push_str(&row);
         }
-        for n in &self.notes {
-            let _ = writeln!(s, "note: {n}");
-        }
+        s.push_str(&tail);
         s
     }
 }
