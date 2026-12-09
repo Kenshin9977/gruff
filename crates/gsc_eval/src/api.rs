@@ -11,6 +11,11 @@ use gsc_sema::{DefId, FileId, Workspace};
 
 use crate::value::{display, Semantics, Value};
 
+mod json;
+mod render;
+
+pub use render::TEXT_BUDGET;
+
 /// The players a request gives.
 #[derive(Clone, Debug)]
 pub enum Players {
@@ -126,13 +131,7 @@ impl SimRequest {
         entry: DefId,
         j: &serde_json::Value,
     ) -> Result<SimRequest, String> {
-        // Task D: implement.
-        let _ = ws;
-        match j {
-            serde_json::Value::Null => Ok(SimRequest::new(entry)),
-            serde_json::Value::Object(m) if m.is_empty() => Ok(SimRequest::new(entry)),
-            _ => Err("request parsing not implemented yet".to_owned()),
-        }
+        json::parse(ws, entry, j)
     }
 }
 
@@ -284,18 +283,13 @@ impl SimReport {
     /// A compact, line-numbered summary for an LLM (under ~4 KB): outcome, time, steps, the
     /// folded trace, final locals, level writes, unknowns, notes.
     pub fn to_text(&self) -> String {
-        // Task D: implement the full rendering (and its size cap).
-        let mut s = format!("simulate {}\n", self.entry);
-        let _ = match &self.outcome {
-            Outcome::Returned(v) => writeln!(s, "returned {}", display(v)),
-            Outcome::Stopped { reason, file, line } => {
-                writeln!(s, "stopped at {file}:{line}: {reason}")
-            }
-            Outcome::Limit { which } => writeln!(s, "limit reached: {}", which.name()),
-            Outcome::Waiting { threads } => writeln!(s, "{} thread(s) waiting", threads.len()),
-        };
-        let _ = writeln!(s, "time {} s, {} steps", self.time_s, self.steps);
-        s
+        render::sim_text(self, None)
+    }
+
+    /// [`SimReport::to_text`], naming the file of each trace line when the trace spans several
+    /// files of `ws`.
+    pub fn to_text_in(&self, ws: &Workspace) -> String {
+        render::sim_text(self, Some(ws))
     }
 }
 

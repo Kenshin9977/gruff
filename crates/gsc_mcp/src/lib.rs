@@ -6,6 +6,7 @@
 //! are served statelessly; `initialize` selects a legacy revision. See `docs/mcp.md`.
 
 mod catalogue;
+mod eval;
 mod tools;
 mod world;
 
@@ -24,7 +25,9 @@ const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 
 const INSTRUCTIONS: &str = "Read-only queries over a GSC (Call of Duty script) workspace. \
 Start with gsc_workspace. Names are `ns::function` or `function`; locations are `path:line`. \
-Results are paginated: pass the `offset` named on the last line to continue.";
+Results are paginated: pass the `offset` named on the last line to continue. \
+For numeric questions (durations, costs, counts), run the code with gsc_simulate rather than \
+doing the arithmetic by reading: what the game provides is an input or an explicit unknown.";
 
 fn supported() -> Vec<&'static str> {
     std::iter::once(MODERN)

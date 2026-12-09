@@ -1,0 +1,322 @@
+//! `SimReport::to_text`: a compact, line-numbered summary for an LLM, under [`TEXT_BUDGET`].
+
+use std::fmt::Write as _;
+
+use gsc_sema::Workspace;
+
+use super::{Outcome, SimReport, Stats, TraceLine};
+use crate::value::{display, Value};
+
+/// The size the rendering aims under, in bytes: the trace is cut (head and tail kept) to fit.
+pub const TEXT_BUDGET: usize = 4000;
+/// Longest rendering of one value.
+const VALUE_CHARS: usize = 120;
+/// Most lines of the lists other than the trace.
+const LIST_LINES: usize = 20;
+
+/// A number without trailing zeros (`0.05`, `12`, `3.333`).
+pub fn num(x: f64) -> String {
+    if x.fract() == 0.0 && x.abs() < 1e15 {
+        return format!("{}", x as i64);
+    }
+    let s = format!("{x:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" || s.is_empty() {
+        "0".to_owned()
+    } else {
+        s.to_owned()
+    }
+}
+
+/// `display(v)` cut to [`VALUE_CHARS`].
+pub fn short(v: &Value) -> String {
+    cut(&display(v), VALUE_CHARS)
+}
+
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_owned();
+    }
+    let mut out: String = s.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+/// The reasons an unknown value carries (one level into arrays and structs).
+fn whys(v: &Value, out: &mut Vec<String>) {
+    let mut add = |w: &str| {
+        for part in w.split("; ") {
+            let part = part.trim();
+            if !part.is_empty() && !out.iter().any(|o| o == part) {
+                out.push(part.to_owned());
+            }
+        }
+    };
+    match v {
+        Value::Unknown(u) => add(&u.why),
+        Value::Array(a) => {
+            for x in a.borrow().entries.values() {
+                if let Some(w) = x.why() {
+                    add(w);
+                }
+            }
+        }
+        Value::Struct(f) | Value::Entity(f, _) => {
+            for x in f.borrow().map.values() {
+                if let Some(w) = x.why() {
+                    add(w);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An unknowns entry without its count suffix (" (x12)").
+fn strip_count(u: &str) -> &str {
+    match u.rfind(" (x") {
+        Some(i)
+            if u.ends_with(')') && u[i + 3..u.len() - 1].bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            &u[..i]
+        }
+        _ => u,
+    }
+}
+
+fn trace_line(t: &TraceLine, files: Option<&dyn Fn(&TraceLine) -> String>) -> String {
+    let mut s = String::new();
+    if t.thread != 0 {
+        let _ = write!(s, "[thread {}] ", t.thread);
+    }
+    let at = match files {
+        Some(f) => format!("{}:{}", f(t), t.line),
+        None => format!("line {}", t.line),
+    };
+    match &t.repeat {
+        None => {
+            let _ = write!(
+                s,
+                "t={} {at}: {} = {}",
+                num(t.time_s),
+                t.target,
+                short(&t.value)
+            );
+        }
+        Some(r) => {
+            let _ = write!(
+                s,
+                "t={}..{} {at}: {} x{} ({} .. {})",
+                num(t.time_s),
+                num(r.last_time_s),
+                t.target,
+                r.count,
+                short(&t.value),
+                short(&r.last)
+            );
+        }
+    }
+    s
+}
+
+fn stats(s: &Stats) -> String {
+    format!(
+        "min {} / median {} / max {}",
+        num(s.min),
+        num(s.median),
+        num(s.max)
+    )
+}
+
+/// Push up to [`LIST_LINES`] items under `title`, with the count of the rest.
+fn list(out: &mut String, title: &str, items: &[String]) {
+    if items.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "{title}:");
+    for i in items.iter().take(LIST_LINES) {
+        let _ = writeln!(out, "  {}", cut(i, 240));
+    }
+    if items.len() > LIST_LINES {
+        let _ = writeln!(out, "  … {} more", items.len() - LIST_LINES);
+    }
+}
+
+pub fn sim_text(r: &SimReport, ws: Option<&Workspace>) -> String {
+    let mut head = format!("simulate {}\n", r.entry);
+    let mut influence: Vec<String> = Vec::new();
+    let mut hint = None;
+    match &r.outcome {
+        Outcome::Returned(v) => {
+            let _ = writeln!(head, "outcome: returned {}", short(v));
+            whys(v, &mut influence);
+        }
+        Outcome::Stopped { reason, file, line } => {
+            let at = match (file.is_empty(), *line) {
+                (_, 0) => String::new(),
+                (true, l) => format!(" at line {l}"),
+                (false, l) => format!(" at {file}:{l}"),
+            };
+            let _ = writeln!(head, "outcome: stopped{at}: {reason}");
+            if let Some((_, why)) = reason.split_once("because ") {
+                influence.push(why.trim().to_owned());
+            }
+            if reason.contains("unknown") && *line > 0 {
+                hint = Some(format!(
+                    "hint: give the missing value as input, or continue with \"assume\": \
+                     {{\"{file}:{line}\": true}} (or false)"
+                ));
+            }
+        }
+        Outcome::Limit { which } => {
+            let _ = writeln!(head, "outcome: limit reached: {}", which.name());
+            hint = Some(format!(
+                "hint: raise {} if the run needs longer; a loop that never ends hits it too",
+                which.name()
+            ));
+        }
+        Outcome::Waiting { threads } => {
+            let _ = writeln!(
+                head,
+                "outcome: no thread can run; {} waiting (an event nobody sends: give it with notify_at)",
+                threads.len()
+            );
+        }
+    }
+    let _ = writeln!(head, "virtual time: {} s, {} steps", num(r.time_s), r.steps);
+
+    let mut tail = String::new();
+    if let Outcome::Waiting { threads } = &r.outcome {
+        let items: Vec<String> = threads
+            .iter()
+            .map(|t| {
+                format!(
+                    "thread {} in {} line {}: {}",
+                    t.thread, t.function, t.line, t.on
+                )
+            })
+            .collect();
+        list(&mut tail, "waiting threads", &items);
+    }
+    let locals: Vec<String> = r
+        .final_locals
+        .iter()
+        .map(|(n, v)| {
+            whys(v, &mut influence);
+            format!("{n} = {}", short(v))
+        })
+        .collect();
+    list(&mut tail, "final locals", &locals);
+    let level: Vec<String> = r
+        .writes_to_level
+        .iter()
+        .map(|(n, v)| {
+            whys(v, &mut influence);
+            format!("{n} = {}", short(v))
+        })
+        .collect();
+    list(&mut tail, "level writes", &level);
+
+    // Unknowns that reach the result first, then the others met on the way.
+    let mut reached: Vec<String> = Vec::new();
+    let mut other: Vec<String> = Vec::new();
+    for u in &r.unknowns {
+        let bare = strip_count(u);
+        if influence
+            .iter()
+            .any(|i| i.contains(bare) || bare.contains(i.as_str()))
+        {
+            reached.push(u.clone());
+        } else {
+            other.push(u.clone());
+        }
+    }
+    for i in &influence {
+        if !reached
+            .iter()
+            .any(|u| strip_count(u).contains(i.as_str()) || i.contains(strip_count(u)))
+        {
+            reached.push(i.clone());
+        }
+    }
+    list(&mut tail, "unknowns that influenced the result", &reached);
+    list(
+        &mut tail,
+        "other unknowns met (did not reach the result)",
+        &other,
+    );
+
+    if let Some(mc) = &r.monte_carlo {
+        let _ = writeln!(tail, "monte carlo: {} runs", mc.runs);
+        let _ = writeln!(tail, "  time (s): {}", stats(&mc.time_s));
+        for (n, s) in mc.watched.iter().take(LIST_LINES) {
+            let _ = writeln!(tail, "  {n}: {}", stats(s));
+        }
+        if !mc.outcomes.is_empty() {
+            let o: Vec<String> = mc
+                .outcomes
+                .iter()
+                .map(|(k, n)| format!("{k}: {n}"))
+                .collect();
+            let _ = writeln!(tail, "  outcomes: {}", o.join(", "));
+        }
+    }
+    list(&mut tail, "notes", &r.notes);
+    if let Some(h) = hint {
+        let _ = writeln!(tail, "{h}");
+    }
+
+    // The trace takes what the budget leaves (at least a few lines).
+    let name_files = ws.filter(|_| {
+        let first = r.trace.first().map(|t| t.file);
+        r.trace.iter().any(|t| Some(t.file) != first)
+    });
+    let file_of =
+        |t: &TraceLine| name_files.map_or_else(String::new, |ws| ws.file(t.file).meta.rel.clone());
+    let files: Option<&dyn Fn(&TraceLine) -> String> = name_files.map(|_| &file_of as _);
+    let lines: Vec<String> = r.trace.iter().map(|t| trace_line(t, files)).collect();
+    let budget = TEXT_BUDGET.saturating_sub(head.len() + tail.len()).max(600);
+    let trace = fit_trace(&lines, budget);
+
+    let mut out = head;
+    if !lines.is_empty() {
+        let _ = writeln!(out, "trace ({} writes to watched variables):", lines.len());
+        out.push_str(&trace);
+    }
+    out.push_str(&tail);
+    out
+}
+
+/// The trace lines within `budget` bytes: all of them, else the head (two thirds) and the
+/// tail, with the count of the lines left out between.
+fn fit_trace(lines: &[String], budget: usize) -> String {
+    let fmt = |l: &String| format!("  {l}\n");
+    let total: usize = lines.iter().map(|l| l.len() + 3).sum();
+    if total <= budget {
+        return lines.iter().map(fmt).collect();
+    }
+    let room = budget.saturating_sub(48);
+    let mut head = Vec::new();
+    let mut used = 0;
+    for l in lines {
+        if used + l.len() + 3 > room * 2 / 3 {
+            break;
+        }
+        used += l.len() + 3;
+        head.push(fmt(l));
+    }
+    let mut tail = Vec::new();
+    for l in lines[head.len()..].iter().rev() {
+        if used + l.len() + 3 > room {
+            break;
+        }
+        used += l.len() + 3;
+        tail.push(fmt(l));
+    }
+    tail.reverse();
+    let skipped = lines.len() - head.len() - tail.len();
+    let mut s: String = head.concat();
+    let _ = writeln!(s, "  … {skipped} trace lines left out …");
+    s.push_str(&tail.concat());
+    s
+}

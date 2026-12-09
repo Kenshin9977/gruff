@@ -18,7 +18,7 @@ use crate::api::{
     Limit, MonteCarlo, Outcome, Players, Repeat, SimReport, SimRequest, Stats, TraceLine,
     WaitingThread,
 };
-use crate::builtins::{self, BuiltinCtx, BuiltinResult, Rng};
+use crate::builtins::{self, BuiltinCtx, BuiltinResult};
 use crate::ir::{self, CallMode, Callee, Global, Instr};
 use crate::link::Linker;
 use crate::value::{self, EntityKind, FuncRef, GscArray, Key, Semantics, Truth, Value};
@@ -317,15 +317,8 @@ impl<'ws> Vm<'ws> {
             trace_repeat: req.trace_repeat.max(1),
             watch: req.watch.iter().map(|w| w.to_ascii_lowercase()).collect(),
         };
-        self.ctx = BuiltinCtx {
-            now_ms: 0,
-            frame_s: frame_ms as f64 / 1000.0,
-            rng: req.seed.map(Rng::new),
-            dvars: req.dvars.clone(),
-            inputs: req.inputs.clone(),
-            players: Vec::new(),
-            unknowns: Vec::new(),
-        };
+        self.ctx = BuiltinCtx::for_request(self.linker.ws, req);
+        self.ctx.frame_s = frame_ms as f64 / 1000.0;
         self.globals = None;
         self.threads.clear();
         self.queue.clear();

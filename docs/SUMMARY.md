@@ -11,6 +11,7 @@
 - [Editors](editors.md)
 - [The language server](lsp.md)
 - [The MCP server (for coding agents)](mcp.md)
+- [The evaluator: constants and simulation](eval.md)
 - [WebAssembly and the playground](wasm.md)
 - [Rules](rules/README.md)
     - [B001 unknown-builtin](rules/B001.md)

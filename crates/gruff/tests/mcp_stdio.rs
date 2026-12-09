@@ -133,6 +133,8 @@ fn stdio_session() {
         "gsc_events",
         "gsc_builtin",
         "gsc_hash",
+        "gsc_constants",
+        "gsc_simulate",
     ] {
         assert!(names.contains(&n), "{n} in {names:?}");
     }
@@ -217,6 +219,20 @@ fn stdio_session() {
         t.starts_with("0 event names") || t.contains("event names"),
         "{t}"
     );
+
+    // The evaluator: the function is found and a report comes back (its content is tested
+    // in gsc_eval); request errors are tool errors.
+    let (t, err) = m.tool(
+        "gsc_simulate",
+        json!({ "name": "util::helper", "args": [1, 2] }),
+    );
+    assert!(!err && t.starts_with("simulate util::helper\n"), "{t}");
+    let (t, err) = m.tool("gsc_simulate", json!({ "name": "helper", "argz": [] }));
+    assert!(err && t.contains("argz"), "{t}");
+    let (t, err) = m.tool("gsc_constants", json!({ "name": "helper" }));
+    assert!(!err && t.contains("util::helper"), "{t}");
+    let (t, err) = m.tool("gsc_constants", json!({ "name": "nope_nothing" }));
+    assert!(err && t.contains("no function named"), "{t}");
 
     let (t, err) = m.tool("gsc_definition", json!({ "name": "nope" }));
     assert!(err && t.contains("no definition"), "{t}");

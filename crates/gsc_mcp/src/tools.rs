@@ -9,6 +9,7 @@ use gsc_sema::{Callee, DefId, DefKind, EventClass, EventName, FileId, How};
 use serde_json::{json, Value};
 
 use crate::catalogue::Raw;
+use crate::eval::{eval_props, CONSTANTS_DESCRIPTION, SIMULATE_DESCRIPTION};
 use crate::world::{Config, World};
 
 /// Most items a page may hold.
@@ -160,6 +161,18 @@ pub fn list() -> Value {
                 &[],
             ),
         ),
+        tool(
+            "gsc_constants",
+            "Constants of a function",
+            CONSTANTS_DESCRIPTION,
+            schema(eval_props(false), &["name"]),
+        ),
+        tool(
+            "gsc_simulate",
+            "Simulate a function",
+            SIMULATE_DESCRIPTION,
+            schema(eval_props(true), &["name"]),
+        ),
     ])
 }
 
@@ -281,6 +294,8 @@ impl Tools {
             "gsc_events",
             "gsc_builtin",
             "gsc_hash",
+            "gsc_constants",
+            "gsc_simulate",
         ];
         if !known.contains(&name) {
             return None;
@@ -298,6 +313,8 @@ impl Tools {
             "gsc_check" => self.check(args),
             "gsc_events" => self.events(args),
             "gsc_builtin" => self.builtin(args),
+            "gsc_constants" => self.constants(args),
+            "gsc_simulate" => self.simulate(args),
             _ => self.hash(args),
         };
         Some(match r {
@@ -1117,6 +1134,14 @@ impl Tools {
             ));
         }
         Ok(format!("0x{n:x}:\n{}", out.join("\n")))
+    }
+
+    fn constants(&mut self, args: &Value) -> Result<String, String> {
+        crate::eval::constants(&self.world()?.ws, args)
+    }
+
+    fn simulate(&mut self, args: &Value) -> Result<String, String> {
+        crate::eval::simulate(&self.world()?.ws, args)
     }
 
     /// Every name the workspace and the catalogue know, for reverse lookups.

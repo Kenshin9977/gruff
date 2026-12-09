@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 
 mod check_cmd;
 mod common;
+mod eval_cmd;
 mod format_cmd;
 mod hash_cmd;
 mod hash_package_cmd;
@@ -96,6 +97,9 @@ enum Command {
     Mcp(mcp_cmd::Args),
     /// Print, as JSON, the argument types the scripts pass to each builtin.
     Types(types_cmd::Args),
+    /// Evaluate a function outside the game: `constants <name>` (constant propagation) or
+    /// `simulate <name> --inputs '<json>'` (run it on a virtual clock). See docs/eval.md.
+    Eval(eval_cmd::Args),
     /// Write a shareable corpus report (counts and identifiers, no code) for community data.
     Report(report_cmd::Args),
 }
@@ -127,6 +131,7 @@ fn run(cli: Cli) -> ExitCode {
         Command::Mcp(args) => mcp_cmd::run(args),
         Command::Types(args) => types_cmd::run(args),
         Command::Report(args) => report_cmd::run(args),
+        Command::Eval(args) => eval_cmd::run(args),
         Command::Parse {
             paths,
             game,
@@ -197,6 +202,37 @@ mod tests {
         assert!(
             matches!(c.command, Command::Hash(ref a) if a.reverse && a.hash_packages.len() == 1)
         );
+    }
+
+    #[test]
+    fn parses_eval() {
+        let c = Cli::try_parse_from(["gruff", "eval", "constants", "ns::f"]).unwrap();
+        assert!(matches!(
+            c.command,
+            Command::Eval(eval_cmd::Args {
+                command: eval_cmd::Command::Constants(ref t)
+            }) if t.name == "ns::f"
+        ));
+        let c = Cli::try_parse_from([
+            "gruff",
+            "eval",
+            "simulate",
+            "f",
+            "--file",
+            "a.gsc",
+            "--inputs",
+            r#"{"players": 2}"#,
+            "--folder",
+            "mod",
+        ])
+        .unwrap();
+        assert!(matches!(
+            c.command,
+            Command::Eval(eval_cmd::Args {
+                command: eval_cmd::Command::Simulate { ref inputs, .. }
+            }) if inputs.as_deref() == Some(r#"{"players": 2}"#)
+        ));
+        assert!(Cli::try_parse_from(["gruff", "eval", "simulate"]).is_err());
     }
 
     #[test]
