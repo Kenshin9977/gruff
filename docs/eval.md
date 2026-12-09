@@ -16,13 +16,14 @@ Two levels:
 - **constants**: constant propagation over one function, without running it. Each assignment
   to a local, `level.x` or `self.x` gets its value when the code alone decides it, `varies (in
   loop at line N)` inside a loop, or `unknown (why)`; loops whose waits are known get their
-  timing (`wait 0.05 per iteration (20 iterations/s)`).
+  timing (`one pass lasts 0.1 s ... so 10 passes per second`). Waits round up to whole server
+  frames of `frame_s` (default 0.05 s).
 - **simulate**: runs one entry function on a virtual clock, with the functions it calls,
   threads, `wait`, `notify` / `waittill` / `endon`, and bounded fuel.
 
 ## Running it
 
-From an agent, through [the MCP server](mcp.md): `gsc_constants {name, file?}` and
+From an agent, through [the MCP server](mcp.md): `gsc_constants {name, file?, frame_s?}` and
 `gsc_simulate {name, file?, args?, self?, inputs?, players?, ents?, dvars?, assume?, frame_s?,
 max_time_s?, max_steps?, seed?, runs?, watch?, notify_at?}`.
 
@@ -32,6 +33,7 @@ the working directory; `--game`, `--data-dir`, `--library`, `--mode`, `--hash-pa
 
 ```sh
 gruff eval constants zm_meter::fill_meter
+gruff eval constants zm_meter::fill_meter --frame-s 0.1
 gruff eval simulate zm_meter::fill_meter --inputs '{"args": [100], "players": 2}'
 gruff eval simulate fill_meter --file zm/zm_meter.gsc --inputs @request.json
 ```

@@ -210,8 +210,8 @@ mod tests {
         assert!(matches!(
             c.command,
             Command::Eval(eval_cmd::Args {
-                command: eval_cmd::Command::Constants(ref t)
-            }) if t.name == "ns::f"
+                command: eval_cmd::Command::Constants { target: ref t, frame_s }
+            }) if t.name == "ns::f" && frame_s == 0.05
         ));
         let c = Cli::try_parse_from([
             "gruff",

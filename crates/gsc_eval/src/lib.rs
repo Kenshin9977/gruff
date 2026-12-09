@@ -34,6 +34,11 @@ pub fn constants(ws: &Workspace, def: DefId) -> ConstReport {
     consts::constants(ws, def)
 }
 
+/// [`constants`] with a server frame of `frame_s` seconds (waits round up to whole frames).
+pub fn constants_with_frame(ws: &Workspace, def: DefId, frame_s: f64) -> ConstReport {
+    consts::constants_with_frame(ws, def, frame_s)
+}
+
 /// Level 2: run `req.entry` and report. `req.runs > 1`: Monte Carlo (one run per seed, the
 /// report carries the distributions in `monte_carlo`).
 pub fn simulate(ws: &Workspace, req: &SimRequest) -> SimReport {

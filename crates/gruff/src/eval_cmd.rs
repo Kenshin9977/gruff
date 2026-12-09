@@ -20,7 +20,13 @@ pub struct Args {
 pub enum Command {
     /// Constant propagation over one function: the value of each assignment when the code
     /// alone decides it, and the timing of loops with known waits.
-    Constants(Target),
+    Constants {
+        #[command(flatten)]
+        target: Target,
+        /// Server frame length in seconds, for rounding waits and `waitframe` (default 0.05).
+        #[arg(long, default_value_t = 0.05)]
+        frame_s: f64,
+    },
     /// Run one function on a virtual clock and print the report (outcome, time, trace,
     /// unknowns). See docs/eval.md for the request keys.
     Simulate {
@@ -107,10 +113,16 @@ fn request(inputs: Option<&str>) -> Result<serde_json::Value, String> {
 
 fn run_inner(args: &Args) -> Result<ExitCode, String> {
     match &args.command {
-        Command::Constants(t) => {
+        Command::Constants { target: t, frame_s } => {
+            if !(frame_s.is_finite() && *frame_s > 0.0) {
+                return Err("--frame-s must be a positive number of seconds".to_owned());
+            }
             let ws = workspace(t);
             let def = gsc_eval::find_function(&ws, &t.name, t.file.as_deref())?;
-            print!("{}", gsc_eval::constants(&ws, def).to_text());
+            print!(
+                "{}",
+                gsc_eval::constants_with_frame(&ws, def, *frame_s).to_text()
+            );
         }
         Command::Simulate { target, inputs } => {
             // Parse the request before loading: a typo fails fast.

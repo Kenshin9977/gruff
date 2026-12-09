@@ -1,5 +1,4 @@
-//! Task D end to end: JSON request -> simulate -> `to_text`, on hand-written fixtures. The
-//! expectations need lowering, values and the VM (tasks A-C): ignored until they land.
+//! Task D end to end: JSON request -> simulate -> `to_text`, on hand-written fixtures.
 
 mod common;
 
@@ -77,7 +76,6 @@ fn the_pipeline_holds_together_today() {
 }
 
 #[test]
-#[ignore = "needs tasks A-C"]
 fn loop_with_waits() {
     let t = run("add_up", json!({ "args": [400] }));
     assert!(t.contains("outcome: returned 800"), "{t}");
@@ -87,7 +85,6 @@ fn loop_with_waits() {
 }
 
 #[test]
-#[ignore = "needs tasks A-C"]
 fn unknown_dvar_stops_then_assume_continues() {
     let t = run("by_dvar", json!({}));
     assert!(t.contains("outcome: stopped at scripts/e2e.gsc:17"), "{t}");
@@ -102,7 +99,6 @@ fn unknown_dvar_stops_then_assume_continues() {
 }
 
 #[test]
-#[ignore = "needs tasks A-C"]
 fn random_monte_carlo() {
     let t = run("roll", json!({ "seed": 1 }));
     assert!(t.contains("outcome: returned "), "{t}");
@@ -112,7 +108,6 @@ fn random_monte_carlo() {
 }
 
 #[test]
-#[ignore = "needs tasks A-C"]
 fn players_from_inputs() {
     let t = run(
         "count_alive",
@@ -124,7 +119,6 @@ fn players_from_inputs() {
 }
 
 #[test]
-#[ignore = "needs tasks A-C"]
 fn scheduled_notify() {
     let t = run("waits_for_start", json!({}));
     assert!(t.contains("waiting"), "{t}");

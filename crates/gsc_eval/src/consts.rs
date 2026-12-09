@@ -21,14 +21,26 @@ use crate::value::{
     self, binary, display, range, truth, unary, BinOp, FuncRef, GscArray, Key, Truth, UnOp, Value,
 };
 
-/// Server frame length used for `waitframe` and for rounding waits up (older titles: 0.05 s).
+/// Default server frame length used for `waitframe` and for rounding waits up (older titles:
+/// 0.05 s); [`constants_with_frame`] takes another.
 pub const FRAME_S: f64 = 0.05;
 
 /// Pure builtins folded when their arguments are known (unless a script function shadows them).
 const PURE: &[&str] = &["int", "float", "abs", "min", "max", "floor", "ceil", "sqrt"];
 
-/// Constant propagation over the function `def`.
+/// Constant propagation over the function `def`, with the default frame ([`FRAME_S`]).
 pub fn constants(ws: &Workspace, def: DefId) -> ConstReport {
+    constants_with_frame(ws, def, FRAME_S)
+}
+
+/// Constant propagation over the function `def`, waits rounded to frames of `frame_s` seconds
+/// (non-positive or not finite: [`FRAME_S`]).
+pub fn constants_with_frame(ws: &Workspace, def: DefId, frame_s: f64) -> ConstReport {
+    let frame_s = if frame_s.is_finite() && frame_s > 0.0 {
+        frame_s
+    } else {
+        FRAME_S
+    };
     let d = ws.def(def);
     let mut report = ConstReport {
         function: d.qualified(),
@@ -51,6 +63,7 @@ pub fn constants(ws: &Workspace, def: DefId) -> ConstReport {
         index: LineIndex::new(text),
         env: Env::new(),
         reachable: true,
+        frame_s,
         ctx: Vec::new(),
         cond_depth: 0,
         in_step: false,
@@ -198,6 +211,8 @@ struct Cx<'a> {
     index: LineIndex,
     env: Env,
     reachable: bool,
+    /// Server frame length (s).
+    frame_s: f64,
     ctx: Vec<Ctx>,
     /// Enclosing conditional constructs (if, switch, ternary, `&&`), for "conditional" waits.
     cond_depth: u32,
@@ -665,13 +680,13 @@ impl<'a> Cx<'a> {
                 }
             }
         }
-        let secs = round_to_frames(&ev_value(ev));
+        let secs = round_to_frames(&ev_value(ev), self.frame_s);
         self.record_wait(line, format!("{kw} {shown}"), secs, via);
     }
 
     fn wait_frames(&mut self, node: &SyntaxNode, frames: Value) {
         let line = self.line(node);
-        let secs = binary(BinOp::Mul, &frames, &Value::Float(FRAME_S));
+        let secs = binary(BinOp::Mul, &frames, &Value::Float(self.frame_s));
         let text = match &frames {
             Value::Int(1) => "waitframe()".to_owned(),
             other => format!("waitframe({})", display(other)),
@@ -1639,8 +1654,8 @@ fn atoi(s: &str) -> i64 {
 }
 
 /// A wait duration rounded up to whole frames, as the engine does (`wait 0.07` = 0.1 s).
-fn round_to_frames(v: &Value) -> Value {
-    let up = |s: f64| (s / FRAME_S - 1e-6).ceil().max(1.0) * FRAME_S;
+fn round_to_frames(v: &Value, frame_s: f64) -> Value {
+    let up = |s: f64| (s / frame_s - 1e-6).ceil().max(1.0) * frame_s;
     match v {
         Value::Int(_) | Value::Float(_) => {
             let s = v.as_f64().unwrap_or(0.0);

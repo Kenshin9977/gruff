@@ -35,6 +35,13 @@ pub fn eval_props(sim: bool) -> Value {
                   "description": "When several files define it: the file path or its end (`zm/zm_perks.gsc`)." },
     });
     if !sim {
+        if let Value::Object(m) = &mut p {
+            m.insert(
+                "frame_s".to_owned(),
+                json!({ "type": "number", "exclusiveMinimum": 0,
+                        "description": "Server frame length in seconds for rounding waits and waitframe (default 0.05)." }),
+            );
+        }
         return p;
     }
     let extra = json!({
@@ -100,7 +107,14 @@ fn entry(ws: &Workspace, args: &Value) -> Result<(DefId, Option<String>), String
 
 pub fn constants(ws: &Workspace, args: &Value) -> Result<String, String> {
     let (def, note) = entry(ws, args)?;
-    let mut out = gsc_eval::constants(ws, def).to_text();
+    let frame_s = match args.get("frame_s") {
+        None | Some(Value::Null) => gsc_eval::consts::FRAME_S,
+        Some(v) => v
+            .as_f64()
+            .filter(|f| f.is_finite() && *f > 0.0)
+            .ok_or("`frame_s` must be a positive number of seconds")?,
+    };
+    let mut out = gsc_eval::constants_with_frame(ws, def, frame_s).to_text();
     out.extend(note);
     Ok(out)
 }
@@ -144,7 +158,8 @@ mod tests {
     #[test]
     fn schemas_list_the_arguments() {
         let p = eval_props(false);
-        assert_eq!(p.as_object().unwrap().len(), 2);
+        assert_eq!(p.as_object().unwrap().len(), 3);
+        assert!(p.get("frame_s").is_some());
         let p = eval_props(true);
         for k in [
             "name",
