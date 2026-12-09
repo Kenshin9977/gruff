@@ -47,6 +47,7 @@ the contracts between modules.
   `Linker::resolve_call(from_def, ns, name)` returns a script `DefId` or `None`; on `None` the VM
   calls `builtins::call_builtin`, and on `NotABuiltin` pushes
   `Unknown("unresolved call <name>")`. Script functions always win over stubs.
+  `Linker::insert(f)` registers an already lowered function under `f.def` (tests, embedders).
 - **Builtins (D provides, C uses).** `call_builtin` never suspends and never touches the VM;
   it reads/writes only `BuiltinCtx` (clock `now_ms`, `rng`, `dvars`, `inputs`, `players`,
   `unknowns`). The VM keeps `ctx.now_ms` as the clock and builds `ctx.players` from
