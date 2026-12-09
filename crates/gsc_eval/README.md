@@ -44,11 +44,22 @@ the contracts between modules.
 - **Linking (D provides, C uses).** `Linker::function(def)` lowers once and caches (errors too).
   `Linker::resolve_call(from_def, ns, name)` returns a script `DefId` or `None`; on `None` the VM
   calls `builtins::call_builtin`, and on `NotABuiltin` pushes
-  `Unknown("unresolved call <name>")`. Script functions always win over stubs.
+  `Unknown("unresolved call <name>")`. Script functions always win over stubs. `ns` =
+  `Some("")` is `::name`. `Instr::FuncRef` -> `Linker::func_ref(from, ns, name)` (Script,
+  Builtin or Unresolved); calling a pointer -> `Linker::resolve_func_ref(from, &FuncRef)`
+  (Unresolved is retried from the caller), `None` -> builtin with `FuncRef::name()`.
 - **Builtins (D provides, C uses).** `call_builtin` never suspends and never touches the VM;
   it reads/writes only `BuiltinCtx` (clock `now_ms`, `rng`, `dvars`, `inputs`, `players`,
-  `unknowns`). The VM keeps `ctx.now_ms` as the clock and builds `ctx.players` from
-  `inputs.players` (open entities, kind Player).
+  `unknowns`). Build it with `BuiltinCtx::for_request(ws, req)`: it fills `frame_s`, `rng`
+  (`req.seed`; reseed per Monte Carlo run), dvars, inputs, `players` (via
+  `builtins::players_from_inputs`, open entities, kind Player: use the same objects for
+  `level.players`) and `engine` (the catalogue: a known engine builtin without a stub gives
+  `Unknown("builtin <name>")`, else `NotABuiltin`). `call_builtin` logs its Unknowns itself
+  (`ctx.note_unknown`, deduplicated and counted); fill `SimReport::unknowns` from
+  `ctx.unknowns_with_counts()` plus the VM's own reasons. The VM keeps `ctx.now_ms` as the clock.
+- **Requests (D).** `SimRequest::from_json` turns `"self": "players[N]"` into that player (the
+  `players` input becomes a `List` of the same objects). `assume` keys are normalised to
+  `"<rel>:<line>"` (a bare line is in the entry's file).
 - **Reports (C fills, D renders).** `SimReport`/`ConstReport` field meanings are documented in
   `api.rs`; file labels are `FileMeta::rel`; `assume` keys are `"<rel>:<line>"`.
 
