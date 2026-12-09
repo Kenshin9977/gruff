@@ -72,7 +72,7 @@ fn fill_loop_time_depends_on_players_in_zone() {
     let t = returned(&r);
     assert!((t - 40.0).abs() <= 0.1 + 1e-9, "{t}\n{}", r.to_text());
     let txt = r.to_text();
-    assert!(txt.contains("total x"), "{txt}");
+    assert!(txt.contains("total written "), "{txt}");
 }
 
 #[test]
