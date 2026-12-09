@@ -200,10 +200,10 @@ fn returned_report() {
     let t = r.to_text();
     let expected = "simulate zm_fill::fill
 outcome: returned 800
-virtual time: 20 s, 4812 steps
+game time simulated: 20 s (all t= values are seconds of game time; a count of writes is not a time), 4812 steps
 trace (3 writes to watched variables):
   t=0 line 5: total = 0
-  t=0..19.95 line 8: total x400 (2 .. 800)
+  t=0..19.95 s line 8: total written 400 times, 2 first, 800 last (at t=19.95 s)
   t=20 line 11: level.total = 800
 final locals:
   total = 800

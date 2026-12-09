@@ -136,13 +136,14 @@ fn trace_line(t: &TraceLine, files: Option<&dyn Fn(&TraceLine) -> String>, max: 
         Some(r) => {
             let _ = write!(
                 s,
-                "t={}..{} {at}: {} x{} ({} .. {})",
+                "t={}..{} s {at}: {} written {} times, {} first, {} last (at t={} s)",
                 num(t.time_s),
                 num(r.last_time_s),
                 t.target,
                 r.count,
                 short(&t.value),
-                short(&r.last)
+                short(&r.last),
+                num(r.last_time_s)
             );
         }
     }
@@ -218,7 +219,12 @@ pub fn sim_text(r: &SimReport, ws: Option<&Workspace>) -> String {
             );
         }
     }
-    let _ = writeln!(head, "virtual time: {} s, {} steps", num(r.time_s), r.steps);
+    let _ = writeln!(
+        head,
+        "game time simulated: {} s (all t= values are seconds of game time; a count of writes is not a time), {} steps",
+        num(r.time_s),
+        r.steps
+    );
 
     let mut tail = String::new();
     if let Outcome::Waiting { threads } = &r.outcome {

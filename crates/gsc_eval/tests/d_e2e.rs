@@ -79,8 +79,8 @@ fn the_pipeline_holds_together_today() {
 fn loop_with_waits() {
     let t = run("add_up", json!({ "args": [400] }));
     assert!(t.contains("outcome: returned 800"), "{t}");
-    assert!(t.contains("virtual time: 20 s"), "{t}");
-    assert!(t.contains("total x"), "{t}");
+    assert!(t.contains("game time simulated: 20 s"), "{t}");
+    assert!(t.contains("total written "), "{t}");
     assert!(t.contains("level.total = 800"), "{t}");
 }
 

@@ -18,7 +18,7 @@ pub const SIMULATE_DESCRIPTION: &str = "Run one GSC function outside the game, o
 (waits advance it; frame 0.05 s by default), with its calls, threads, notify/waittill/endon, \
 and report: how it ended (returned value, limit, threads still waiting), the virtual time, the \
 writes to its locals and to level./self. fields (loops folded as `xN (first .. last)`: \
-`t=0..49.9 line 10379: level.x x500 (0.1 .. 50)` means 50 was reached at 49.9 s), and the \
+`t=0..49.9 s line 10379: level.x written 500 times, 0.1 first, 50 last (at t=49.9 s)` means 50 was reached after 49.9 s of game time, in 500 passes), and the \
 unknowns. Use it for numeric questions (\"how long does this take\", \"what does this return with \
 3 players\") instead of doing the arithmetic by reading. There is no engine: what the game \
 would provide (players, dvars, entities, level fields set elsewhere) is given as input or \

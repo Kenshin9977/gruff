@@ -96,7 +96,7 @@ on the players:
 ```text
 simulate zm_meter::fill_meter
 outcome: limit reached: max_time_s
-virtual time: 3600 s, 216014 steps
+game time simulated: 3600 s (all t= values are seconds of game time; a count of writes is not a time), 216014 steps
 assumptions (change with inputs / assume / skip):
   line 16: level.players assumed undefined (not set by the simulated code; give it in "players" to change) (x36001)
   line 12: level.meter_scale assumed undefined (not set by the simulated code; give it in inputs to change)
@@ -140,10 +140,10 @@ builtin gives `unknown (unresolved call <name>)`.
 ```text
 simulate zm_meter::fill_meter
 outcome: returned 100
-virtual time: 2.5 s, 1312 steps
+game time simulated: 2.5 s (all t= values are seconds of game time; a count of writes is not a time), 1312 steps
 trace (4 writes to watched variables):
   t=0 line 12: meter = 0
-  t=0..2.45 line 16: meter x50 (2 .. 100)
+  t=0..2.45 s line 16: meter written 50 times, 2 first, 100 last (at t=2.45 s)
   t=2.5 line 19: level.meter_full = 1
   t=2.5 line 20: self.meter_time = 2500
 final locals:
@@ -162,7 +162,7 @@ When a branch depends on something unknown, the run stops there (no path forking
 ```text
 simulate zm_meter::fill_meter
 outcome: stopped at scripts/zm/zm_meter.gsc:14: condition unknown because builtin getdvarint("scr_meter_fast"): dvar not given
-virtual time: 0 s, 9 steps
+game time simulated: 0 s (all t= values are seconds of game time; a count of writes is not a time), 9 steps
 unknowns that influenced the result:
   builtin getdvarint("scr_meter_fast"): dvar not given
 hint: give the missing value as input, or continue with "assume": {"scripts/zm/zm_meter.gsc:14": true} (or false)
