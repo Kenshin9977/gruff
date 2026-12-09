@@ -1,0 +1,107 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: watch.listing()
+---
+function watch_player(player) line 42
+locals: player amount attacker dir point mod key w $arr0 $keys0 $i0
+   0   44  LoadGlobal self
+   1   44  Const "death"
+   2   44  Endon 1
+   3   45  LoadLocal player
+   4   45  Const "disconnect"
+   5   45  Endon 1
+   6   46  LoadGlobal level
+   7   46  LoadGlobal level
+   8   46  LoadField watchers
+   9   46  LoadGlobal level
+  10   46  LoadField watchers
+  11   46  Size
+  12   46  LoadLocal player
+  13   46  StoreIndex
+  14   46  StoreField watchers
+  15   49  LoadLocal player
+  16   49  Const "damage"
+  17   49  Waittill events=1 binds=5
+  18   49  StoreLocal mod
+  19   49  StoreLocal point
+  20   49  StoreLocal dir
+  21   49  StoreLocal attacker
+  22   49  StoreLocal amount
+  23   49  Pop
+  24   50  LoadLocal attacker
+  25   50  Call isdefined/1
+  26   50  JumpIfFalse 31
+  27   50  LoadLocal attacker
+  28   50  LoadLocal player
+  29   50  Bin ==
+  30   50  JumpIfFalse 32
+  31   51  Jump 15
+  32   52  LoadLocal attacker
+  33   52  LoadLocal attacker
+  34   52  LoadField score
+  35   52  LoadLocal amount
+  36   52  Const 10
+  37   52  Bin /
+  38   52  Call int/1
+  39   52  Bin +
+  40   52  StoreField score
+  41   53  LoadLocal attacker
+  42   53  Const "scored"
+  43   53  LoadLocal amount
+  44   53  Notify 2
+  45   54  LoadLocal attacker
+  46   54  Call isplayer/1
+  47   54  JumpIfFalse 60
+  48   54  LoadLocal attacker
+  49   54  LoadField score
+  50   54  Const 1000
+  51   54  Bin >=
+  52   54  JumpIfFalse 60
+  53   56  LoadGlobal level
+  54   56  LoadGlobal level
+  55   56  LoadField on_win
+  56   56  LoadLocal attacker
+  57   56  Call [[ ]]/1 thread self
+  58   56  Pop
+  59   57  Jump 63
+  60   59  Const 0.05
+  61   59  Wait
+  62   47  Jump 15
+  63   61  LoadGlobal level
+  64   61  LoadField watchers
+  65   61  Dup
+  66   61  StoreLocal $arr0
+  67   61  IterKeys
+  68   61  StoreLocal $keys0
+  69   61  Const 0
+  70   61  StoreLocal $i0
+  71   61  LoadLocal $i0
+  72   61  LoadLocal $keys0
+  73   61  Size
+  74   61  Bin <
+  75   61  JumpIfFalse 100
+  76   61  LoadLocal $keys0
+  77   61  LoadLocal $i0
+  78   61  LoadIndex
+  79   61  StoreLocal key
+  80   61  LoadLocal $arr0
+  81   61  LoadLocal $keys0
+  82   61  LoadLocal $i0
+  83   61  LoadIndex
+  84   61  LoadIndex
+  85   61  StoreLocal w
+  86   63  LoadLocal w
+  87   63  LoadLocal player
+  88   63  Bin ==
+  89   63  JumpIfFalse 95
+  90   64  LoadGlobal level
+  91   64  LoadField watchers
+  92   64  LoadLocal key
+  93   64  Call arrayremoveindex/2
+  94   64  Pop
+  95   61  LoadLocal $i0
+  96   61  Const 1
+  97   61  Bin +
+  98   61  StoreLocal $i0
+  99   61  Jump 71
+ 100   69  Return

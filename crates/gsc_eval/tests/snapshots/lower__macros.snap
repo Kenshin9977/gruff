@@ -1,0 +1,23 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f(x) line 5
+locals: x y z
+   0    7  Const 100
+   1    7  StoreLocal y
+   2    8  LoadLocal x
+   3    8  Const 2
+   4    8  Bin +
+   5    8  StoreLocal z
+   6    9  Const 0.05
+   7    9  Wait
+   8   10  Unsupported "macro UNKNOWN_MACRO not expanded"
+   9   11  Unsupported "macro SERVER_FRAME not expanded"
+  10   11  Const undefined
+  11   11  Wait
+  12   12  LoadLocal y
+  13   12  LoadLocal z
+  14   12  Bin +
+  15   12  ReturnValue
+  16   13  Return

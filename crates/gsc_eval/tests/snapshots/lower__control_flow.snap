@@ -1,0 +1,81 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f(n) line 1
+locals: n total i
+   0    3  Const 0
+   1    3  StoreLocal total
+   2    4  LoadLocal n
+   3    4  Const 10
+   4    4  Bin >
+   5    4  JumpIfFalse 9
+   6    5  Const 1
+   7    5  StoreLocal total
+   8    4  Jump 18
+   9    6  LoadLocal n
+  10    6  Const 5
+  11    6  Bin >
+  12    6  JumpIfFalse 16
+  13    7  Const 2
+  14    7  StoreLocal total
+  15    6  Jump 18
+  16   10  Const 3
+  17   10  StoreLocal total
+  18   12  LoadLocal total
+  19   12  Const 100
+  20   12  Bin <
+  21   12  JumpIfFalse 41
+  22   14  LoadLocal total
+  23   14  Const 50
+  24   14  Bin ==
+  25   14  JumpIfFalse 27
+  26   15  Jump 41
+  27   16  LoadLocal total
+  28   16  Const 1
+  29   16  Bin +
+  30   16  StoreLocal total
+  31   17  LoadLocal total
+  32   17  Const 2
+  33   17  Bin %
+  34   17  JumpIfFalse 36
+  35   18  Jump 18
+  36   19  LoadLocal total
+  37   19  Const 3
+  38   19  Bin +
+  39   19  StoreLocal total
+  40   12  Jump 18
+  41   23  LoadLocal total
+  42   23  Const 1
+  43   23  Bin -
+  44   23  StoreLocal total
+  45   24  LoadLocal total
+  46   24  Const 0
+  47   24  Bin >
+  48   24  JumpIfTrue 41
+  49   25  Const 0
+  50   25  StoreLocal i
+  51   25  LoadLocal i
+  52   25  LoadLocal n
+  53   25  Bin <
+  54   25  JumpIfFalse 69
+  55   27  LoadLocal i
+  56   27  Const 2
+  57   27  Bin ==
+  58   27  JumpIfFalse 60
+  59   28  Jump 64
+  60   29  LoadLocal total
+  61   29  LoadLocal i
+  62   29  Bin +
+  63   29  StoreLocal total
+  64   25  LoadLocal i
+  65   25  Const 1
+  66   25  Bin +
+  67   25  StoreLocal i
+  68   25  Jump 51
+  69   33  Jump 71
+  70   31  Jump 69
+  71   36  Const 1
+  72   36  Wait
+  73   35  Jump 71
+  74   37  Return

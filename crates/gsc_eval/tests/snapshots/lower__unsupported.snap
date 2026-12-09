@@ -1,0 +1,20 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f(x) line 1
+locals: x o
+   0    7  LoadLocal x
+   1    7  JumpIfFalse 3
+   2    8  Unsupported "goto"
+   3    9  Unsupported "class instance (new)"
+   4    9  Const undefined
+   5    9  StoreLocal o
+   6   10  Unsupported "class method call"
+   7   10  Const undefined
+   8   10  Pop
+   9   11  Unsupported "break outside a loop or switch"
+  10   12  Unsupported "continue outside a loop"
+  11   14  LoadLocal x
+  12   14  ReturnValue
+  13   15  Return

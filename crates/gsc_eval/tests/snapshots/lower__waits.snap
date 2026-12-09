@@ -1,0 +1,14 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f() line 1
+locals: 
+   0    3  Const 0.5
+   1    3  Wait
+   2    4  Const 1
+   3    4  WaitRealTime
+   4    5  WaittillFrameEnd
+   5    6  Const 0.05
+   6    6  Wait
+   7    7  Return

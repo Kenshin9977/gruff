@@ -1,0 +1,71 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f(a, b, c) line 1
+locals: a b c x y z t u v w
+   0    3  LoadLocal a
+   1    3  JumpIfFalse 4
+   2    3  LoadLocal b
+   3    3  JumpIfTrue 6
+   4    3  LoadLocal c
+   5    3  JumpIfTrue 8
+   6    4  Const 1
+   7    4  StoreLocal x
+   8    5  LoadLocal a
+   9    5  JumpIfTrue 16
+  10    5  LoadLocal b
+  11    5  JumpIfTrue 16
+  12    5  LoadLocal c
+  13    5  JumpIfFalse 16
+  14    6  Const 2
+  15    6  StoreLocal x
+  16    7  LoadLocal a
+  17    7  JumpIfFalse 22
+  18    7  LoadLocal b
+  19    7  JumpIfFalse 22
+  20    7  Const 1
+  21    7  Jump 23
+  22    7  Const 0
+  23    7  StoreLocal y
+  24    8  LoadLocal a
+  25    8  JumpIfTrue 28
+  26    8  LoadLocal b
+  27    8  JumpIfFalse 30
+  28    8  Const 1
+  29    8  Jump 31
+  30    8  Const 0
+  31    8  StoreLocal z
+  32    9  LoadLocal a
+  33    9  JumpIfFalse 36
+  34    9  LoadLocal b
+  35    9  Jump 37
+  36    9  LoadLocal c
+  37    9  StoreLocal t
+  38   10  LoadLocal a
+  39   10  Dup
+  40   10  JumpIfDefined 43
+  41   10  Pop
+  42   10  LoadLocal b
+  43   10  StoreLocal u
+  44   11  LoadLocal a
+  45   11  Dup
+  46   11  JumpIfDefined 48
+  47   11  Jump 49
+  48   11  LoadField field
+  49   11  StoreLocal v
+  50   12  LoadLocal a
+  51   12  IsType defined
+  52   12  JumpIfFalse 59
+  53   12  LoadLocal b
+  54   12  IsType struct
+  55   12  Un Not
+  56   12  JumpIfTrue 59
+  57   13  Const 3
+  58   13  StoreLocal x
+  59   14  LoadLocal a
+  60   14  IsType undefined
+  61   14  StoreLocal w
+  62   15  LoadLocal x
+  63   15  ReturnValue
+  64   16  Return

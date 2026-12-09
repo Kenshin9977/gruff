@@ -1,0 +1,49 @@
+---
+source: crates/gsc_eval/tests/lower.rs
+expression: f.listing()
+---
+function f(ent) line 1
+locals: ent amount attacker who a $t0
+   0    3  LoadGlobal self
+   1    3  Const "death"
+   2    3  Endon 1
+   3    4  LoadLocal ent
+   4    4  Const "disconnect"
+   5    4  Endon 1
+   6    5  LoadGlobal self
+   7    5  Const "damage"
+   8    5  Waittill events=1 binds=2
+   9    5  StoreLocal attacker
+  10    5  StoreLocal amount
+  11    5  Pop
+  12    6  LoadLocal ent
+  13    6  Const "trigger"
+  14    6  Waittill events=1 binds=1
+  15    6  StoreLocal who
+  16    6  Pop
+  17    7  LoadGlobal self
+  18    7  Const "anim"
+  19    7  Const "end"
+  20    7  WaittillMatch binds=0
+  21    7  Pop
+  22    8  LoadGlobal self
+  23    8  Const "hit"
+  24    8  LoadLocal amount
+  25    8  LoadLocal attacker
+  26    8  Notify 3
+  27    9  LoadGlobal level
+  28    9  Const "done"
+  29    9  Notify 1
+  30   10  LoadGlobal self
+  31   10  Const "x"
+  32   10  Waittill events=1 binds=1
+  33   10  StoreLocal $t0
+  34   10  LoadLocal a
+  35   10  LoadLocal $t0
+  36   10  StoreField field
+  37   10  Pop
+  38   11  LoadLocal amount
+  39   11  LoadLocal who
+  40   11  Bin +
+  41   11  ReturnValue
+  42   12  Return
