@@ -165,6 +165,8 @@ pub const STUBS: &[&str] = &[
     "anglestoup",
     "array",
     "arraycombine",
+    "arraycontains",
+    "arrayrandomize",
     "arrayremoveindex",
     "arrayremovevalue",
     "asin",
@@ -496,6 +498,7 @@ fn stub(name: &str, self_obj: Option<&Value>, args: &[Value], ctx: &mut BuiltinC
         "randomint" | "randomintrange" | "randomfloat" | "randomfloatrange" => {
             random(name, args, ctx)
         }
+        "arrayrandomize" => shuffle(name, args, ctx),
         _ => match unknown_arg(args) {
             Some(u) => v(u),
             None => pure(name, args),
@@ -663,6 +666,36 @@ fn random(name: &str, args: &[Value], ctx: &mut BuiltinCtx) -> Out {
     }
 }
 
+/// `arrayrandomize(a)`: a new array of `a`'s values in a random order, keys 0..n (Fisher-Yates
+/// with the request's rng). Without a seed the order is unknown, unless it cannot matter (at
+/// most one value).
+fn shuffle(name: &str, args: &[Value], ctx: &mut BuiltinCtx) -> Out {
+    let a0 = arg(args, 0);
+    if a0.is_unknown() {
+        return v(a0.clone());
+    }
+    let Some(a) = arr(a0) else {
+        return array_expected(name, a0);
+    };
+    let mut vals: Vec<Value> = a.entries.values().cloned().collect();
+    drop(a);
+    match &mut ctx.rng {
+        _ if vals.len() <= 1 => {}
+        Some(r) => {
+            for i in (1..vals.len()).rev() {
+                let j = r.below(i as i64 + 1) as usize;
+                vals.swap(i, j);
+            }
+        }
+        None => {
+            return Out::U(format!(
+                "builtin {name}: the order is random (give a seed, or runs for a distribution)"
+            ))
+        }
+    }
+    v(new_array(GscArray::from_values(vals)))
+}
+
 /// A monotone non-decreasing `f` over a number or interval; `keep_int`: an int input gives an
 /// int.
 fn monotone(x: &Value, f: impl Fn(f64) -> f64, keep_int: bool) -> Option<Value> {
@@ -728,9 +761,8 @@ fn pure(name: &str, args: &[Value]) -> Out {
         "getarraykeys" | "getfirstarraykey" | "getlastarraykey" | "getnextarraykey" => {
             array_keys(name, a0, a1)
         }
-        "isinarray" | "arrayremovevalue" | "arrayremoveindex" | "arraycombine" => {
-            arrays(name, args)
-        }
+        "isinarray" | "arraycontains" | "arrayremovevalue" | "arrayremoveindex"
+        | "arraycombine" => arrays(name, args),
         "tolower" | "toupper" | "getsubstr" | "strtok" | "issubstr" | "strstartswith"
         | "strendswith" => strings(name, args),
         _ => vectors(name, args),
@@ -820,7 +852,7 @@ fn arrays(name: &str, args: &[Value]) -> Out {
     };
     let abstract_cmp = || Out::U(format!("builtin {name}: an abstract value compared"));
     match name {
-        "isinarray" => {
+        "isinarray" | "arraycontains" => {
             let mut unknown = false;
             for x in a.entries.values() {
                 match same(x, a1) {
