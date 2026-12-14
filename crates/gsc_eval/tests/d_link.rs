@@ -146,6 +146,12 @@ fn private_functions_are_file_local() {
 
 #[test]
 fn namespace_switch_mid_file() {
+    // A bare call stays in its namespace only under T7's namespace resolution; the superset
+    // dialect used without gruff-data resolves file-first and finds the first `g`.
+    if common::profiles_dir().is_none() {
+        eprintln!("gruff-data not found; skipping");
+        return;
+    }
     let ws = ws();
     let l = Linker::new(&ws);
     let f1 = common::def(&ws, "one::f1");

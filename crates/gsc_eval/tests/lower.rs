@@ -297,6 +297,11 @@ fn conditions_short_circuit_ternary_is() {
 
 #[test]
 fn literals_and_constructors() {
+    // The snapshot holds hashes computed with the game's hash scheme, from gruff-data.
+    if common::profiles_dir().is_none() {
+        eprintln!("gruff-data not found; skipping");
+        return;
+    }
     let src = "function f()
 {
     a = 1; b = 0x1F; c = 0.5; d = .25; e = -3; e2 = -2.5;
@@ -423,6 +428,11 @@ fn events_t7_bindings() {
 
 #[test]
 fn events_t9_multiple_and_result() {
+    // The snapshot holds hashes computed with the game's hash scheme, from gruff-data.
+    if common::profiles_dir().is_none() {
+        eprintln!("gruff-data not found; skipping");
+        return;
+    }
     let src = "function f()
 {
     self endon( #\"death\", #\"disconnect\" );
@@ -798,6 +808,11 @@ fn big_functions_t7() {
 
 #[test]
 fn big_functions_t9() {
+    // The snapshot holds hashes computed with the game's hash scheme, from gruff-data.
+    if common::profiles_dir().is_none() {
+        eprintln!("gruff-data not found; skipping");
+        return;
+    }
     let fs = lower_all("t9", T9_BIG);
     assert_eq!(fs.len(), 3);
     for f in &fs {
