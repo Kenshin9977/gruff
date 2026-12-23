@@ -13,6 +13,7 @@ series, from Call of Duty (2003) to Black Ops 7 (2025). One binary, `gruff`, giv
 | `gruff lsp` | A language server: diagnostics, quick fixes, go to definition, references, hover, completion, signature help, rename, call hierarchy, semantic highlighting, formatting. Works with VS Code (extension included), Neovim, Helix and any LSP client. |
 | `gruff types` | The argument types the scripts pass to each engine builtin, as JSON (literals, builtin results, local flow, script parameters). |
 | `gruff report` | A facts-only JSON report of a local script tree (feature counts, unknown calls and their argument counts, event and field names; no code, no strings), to share so that games without a catalogue get one. See [docs/community-reports.md](docs/community-reports.md). |
+| `gruff eval` | Runs a function outside the game to answer numeric questions: constants, loop timing, and simulation on a virtual clock with threads, waits and events. See [docs/eval.md](docs/eval.md). |
 | `gruff mcp` | An MCP server for coding agents (opencode, Claude Code...): read-only tools for symbols, definitions, references, callers and callees, diagnostics, events, builtins and hashes, with compact paginated answers for small models. See [docs/mcp.md](docs/mcp.md). |
 
 The engine is written in Rust and needs no runtime, and it collects no telemetry. Nothing reaches

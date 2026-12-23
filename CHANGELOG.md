@@ -8,8 +8,25 @@ records the data snapshot it bundles.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+The release that answers numeric questions about a script by running it, outside the game: how long
+a meter takes to fill, what a perk costs, how many zombies a round spawns. It also follows calls
+that go through a callback registry. gruff-data snapshot `e16e33d`, the one 0.4.0 bundles.
+
 ### Added
 
+- **The evaluator: `gruff eval`.** `gruff eval constants <function>` propagates constants through
+  one function without running it: the value of each assignment the code alone decides, and the
+  timing of loops whose waits are known. `gruff eval simulate <function>` runs the function on a
+  virtual clock, with the functions it calls, its threads, waits and events. There is no engine:
+  what the game would provide is given as input (`--inputs`) or stays unknown, and the report
+  names each unknown that reached the result. With `--defaults` the run guesses instead of
+  stopping, and lists every guess. Seeded and repeated runs give distributions (min, median, max).
+  The simulated script reaches no file, process or network. See `docs/eval.md`, limits included.
+- **Three MCP tools over it**: `gsc_constants`, `gsc_simulate` (which guesses and lists its
+  assumptions unless the request says `"defaults": false`) and `gsc_sim_rank`, which ranks
+  functions by how much they are worth simulating.
 - **Callback registries.** `[[registry]]` in `gruff.toml` declares a registry: the functions that
   register a function under literal keys (`register( #"group", #"key", &f )`), the ones that call
   through it (`invoke( #"group", #"key", ... )`), and the positions of the keys and of the
@@ -585,7 +602,8 @@ First public release.
   modelled.
 - No thread and event (`T`) rules yet; the event index is there for them.
 
-[Unreleased]: https://github.com/Kenshin9977/gruff/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Kenshin9977/gruff/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Kenshin9977/gruff/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Kenshin9977/gruff/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Kenshin9977/gruff/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Kenshin9977/gruff/compare/v0.1.0...v0.2.0
