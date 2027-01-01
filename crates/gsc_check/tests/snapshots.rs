@@ -500,6 +500,41 @@ fn b001_with_a_missing_import() {
     );
 }
 
+/// A library file's own missing import silences B001 in the files checked only where a bare call may
+/// reach an included file's function; by namespace, it cannot. A checked file's own still does.
+#[test]
+fn b001_with_an_import_missing_from_the_library() {
+    use gsc_sema::{BareCall, Config, Resolution};
+    let codes = |resolution, bare| -> Vec<(String, String)> {
+        let profile = Profile::new(Dialect::superset(), Some(catalogue()), None)
+            .with_config(Config::names(resolution, bare, true));
+        let mut ws = Workspace::new(profile).with_jobs(1);
+        let dir = fixtures().join("missing_library_import");
+        ws.add_root(Root::new(dir.join("mod")));
+        ws.add_root(Root::new(dir.join("game")).library(true));
+        assert!(ws.load().errors.is_empty());
+        let files: Vec<_> = ws.files().collect();
+        for f in files {
+            let rel = ws.file(f).meta.rel.clone();
+            ws.set_display(f, rel);
+        }
+        run(&ws, &preview())
+            .iter()
+            .flat_map(|r| {
+                r.diagnostics
+                    .iter()
+                    .filter(|d| d.code == "B001")
+                    .map(|d| (r.display.clone(), d.code.clone()))
+            })
+            .collect()
+    };
+    assert_eq!(
+        codes(Resolution::Namespace, BareCall::NamespaceFirst),
+        vec![("scripts/uses_game.gsc".to_owned(), "B001".to_owned())]
+    );
+    assert_eq!(codes(Resolution::Include, BareCall::FileFirst), vec![]);
+}
+
 /// V001 under `hash_equality = "script-error"` (T7, measured in the emulated VM): `==` with a
 /// hash literal; `!=` and string comparisons are left alone. Silent when hashes compare by value.
 #[test]

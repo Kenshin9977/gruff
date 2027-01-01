@@ -8,6 +8,13 @@ records the data snapshot it bundles.
 
 ## [Unreleased]
 
+### Fixed
+
+- **B001 no longer goes quiet because of the game's own scripts.** In the games whose bare calls
+  resolve by namespace (Black Ops III and later Treyarch games), an import missing from a library
+  file no longer silences the rule in the files checked. Black Ops III's mod tools ship `_zm.gsc`
+  without the `_bb.gsc` it imports, so no script importing it had its unknown calls reported.
+
 ## [0.5.0] - 2026-12-23
 
 The release that answers numeric questions about a script by running it, outside the game: how long

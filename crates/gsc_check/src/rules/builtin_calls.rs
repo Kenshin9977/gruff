@@ -4,7 +4,7 @@ use gsc_syntax::ast::{self, AstNode};
 use gsc_syntax::SyntaxKind::CALL_EXPR;
 use gsc_syntax::TextRange;
 
-use gsc_sema::{Builtin, Kind, Mode};
+use gsc_sema::{BareCall, Builtin, Kind, Mode, Resolution};
 
 use super::{in_dev_block, in_error, Ctx};
 use crate::workspace::{callee, is_hashed_name, looks_like_macro, Callee};
@@ -21,10 +21,20 @@ fn describe_arity(entries: &[&Builtin], mode: Option<Mode>) -> String {
 
 /// Does `f` or a file it imports, transitively, have an import the workspace cannot find? A name
 /// it calls may then be a function of the missing file.
+///
+/// Where a bare call resolves by namespace, a library file's own missing imports do not count: a
+/// script of the game does not define functions in the namespace of a file checked here. Black Ops
+/// III's mod tools ship `_zm.gsc` without the `_bb.gsc` it imports, which silenced every zombies
+/// script, and nothing said so: I003 does not report on library files.
 fn imports_missing(ctx: &Ctx) -> bool {
+    let ws = ctx.ws;
+    let cfg = ws.profile_of(ctx.file).config;
+    let by_namespace =
+        cfg.resolution == Resolution::Namespace && cfg.bare_call == BareCall::NamespaceFirst;
     super::calls::closure(ctx, ctx.file)
         .into_iter()
-        .any(|u| ctx.ws.resolution(u).imports.iter().any(Option::is_none))
+        .filter(|&u| !by_namespace || ws.is_library(ctx.file) || !ws.is_library(u))
+        .any(|u| ws.resolution(u).imports.iter().any(Option::is_none))
 }
 
 pub fn check(ctx: &mut Ctx) {
